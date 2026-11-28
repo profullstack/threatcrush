@@ -118,6 +118,11 @@ describe('abuseipdbCategories', () => {
     expect(cats).toContain(16);
   });
 
+  it('maps account-takeover rules to brute-force (reset burst) and hacking (signup probing)', () => {
+    expect(abuseipdbCategories(summarizeEvidence([ev('web', 'rule-engine', 1, 'account-reset-burst')]))).toEqual([18, 21]);
+    expect(abuseipdbCategories(summarizeEvidence([ev('web', 'rule-engine', 1, 'signup-probing')]))).toEqual([15, 21]);
+  });
+
   it('falls back to Hacking (15) when nothing specific matches', () => {
     expect(abuseipdbCategories(summarizeEvidence([ev('system', 'misc', 1)]))).toEqual([15]);
   });
