@@ -12,6 +12,7 @@ vi.mock("@/lib/community-threats", () => ({
 import { feedPrincipal } from "@/lib/feed-auth";
 import { GET as getJson } from "@/app/api/traffic/blocklist.json/route";
 import { GET as getTxt } from "@/app/api/traffic/blocklist.txt/route";
+import { GET as getPublic } from "@/app/api/traffic/public.txt/route";
 
 const mockPrincipal = vi.mocked(feedPrincipal);
 
@@ -40,5 +41,19 @@ describe("community blocklist feed is key-gated", () => {
     const txt = await getTxt(req());
     expect(txt.status).toBe(200);
     expect(await txt.text()).toContain("9.9.9.1");
+  });
+});
+
+describe("public blocklist needs no key", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("serves the corroborated addresses without a key, IPs only, cacheable", async () => {
+    mockPrincipal.mockResolvedValue(null);
+    const res = await getPublic();
+    expect(res.status).toBe(200);
+    expect(mockPrincipal).not.toHaveBeenCalled();
+    expect(res.headers.get("cache-control")).toContain("public");
+    const lines = (await res.text()).split("\n").filter((l) => l && !l.startsWith("#"));
+    expect(lines).toEqual(["9.9.9.1"]);
   });
 });

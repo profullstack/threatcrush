@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Live threat traffic — the ThreatCrush community blocklist",
   description:
-    "A crowdsourced reputation feed: attack sources reported by every ThreatCrush daemon on the fleet, aggregated and corroborated. Free blocklist feed for fail2ban, nftables and ipset.",
+    "A crowdsourced reputation feed: attack sources reported by every ThreatCrush daemon on the fleet, aggregated and corroborated. Free public blocklist (no key) for fail2ban, nftables and ipset.",
 };
 
 const EMPTY: CommunitySummary = {
@@ -66,11 +66,18 @@ threatcrush servers link`}
           <div>
             <h2 className="text-xl font-semibold text-tc-text">Consume the blocklist</h2>
             <p className="mt-2 text-tc-text-dim">
-              The full-IP feed is free with a ThreatCrush API key — drop it straight into fail2ban, nftables or ipset.
+              The public list needs no key: every corroborated address, one per line, updated hourly. Drop it
+              straight into fail2ban, nftables or ipset.
+            </p>
+            <pre className="mt-4 overflow-x-auto rounded-lg border border-tc-border bg-tc-darker p-4 font-mono text-sm text-tc-green">
+{`curl -fsSL https://threatcrush.com/api/traffic/public.txt`}
+            </pre>
+            <p className="mt-3 text-tc-text-dim">
+              With an API key: per-address reports, reporters, rules and first/last seen, refreshed every 5 minutes.
             </p>
             <pre className="mt-4 overflow-x-auto rounded-lg border border-tc-border bg-tc-darker p-4 font-mono text-sm text-tc-green">
 {`curl -H "Authorization: Bearer tc_agent_…" \\
-  https://threatcrush.com/api/traffic/blocklist.txt`}
+  https://threatcrush.com/api/traffic/blocklist.json`}
             </pre>
             <p className="mt-3 text-sm text-tc-text-dim">
               Masked summary (no key):{" "}
