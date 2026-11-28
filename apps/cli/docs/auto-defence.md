@@ -240,6 +240,43 @@ exclude_rules = [942550]      # rule ids (CRS or ThreatCrush) to switch off, lik
 include_rules = [941130]      # default-off rules to switch back on
 ```
 
+### Password resets, credential changes and signups (account takeover)
+
+Modelled on the College Board breach of November 2026: a flaw in a signup page,
+then password resets on many accounts from one device. Every one of those
+requests answers 200, and a 200 that CRS does not score used to be dropped, so
+no rule could count it. log-watcher now tags every `POST`, `PUT` or `PATCH` to
+an account endpoint with `details.account_flow`, whatever it answered:
+
+| `account_flow` | Paths (any prefix unless noted)                                                                                                                                                                                  |
+|----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `recovery`     | `forgot-password`, `reset-password`, `password/reset`, `change-password`, `change-email`, `request-password-reset`, better-auth `forget-password`, `account/recovery`, `recover`; Supabase `/auth/v1/recover`, `/otp`, `/magiclink`, `/user`; `wp-login.php?action=lostpassword\|rp\|resetpass` |
+| `signup`       | `signup`, `sign-up`, `register`, `registration`, `create-account`, only after `api`, `v1`, `auth`, `account(s)`, `user(s)`, `member(s)`, `identity` or a locale, plus one optional word (`/register/professional`, `/api/auth/sign-up/email`); Supabase `/auth/v1/signup`; `wp-login.php?action=register`. `/api/nodes/register` is not a signup. |
+
+The path of a tagged request is redacted before it is stored, shown or
+uploaded: the querystring is dropped and any UUID or 16+ character segment with
+a digit becomes `:token`, because an unused reset link is a credential. A
+tagged request that answered 2xx/3xx is a `low` event (`Account recovery 200:
+POST /reset-password/:token`); 4xx and 5xx keep their usual `Client error` /
+`Server error` events, so `web-scanner-detection` still counts them.
+
+| Rule                         | Counts                                         | Threshold      | Action |
+|------------------------------|------------------------------------------------|----------------|--------|
+| `account-reset-burst`        | `recovery` requests (or app reports) from one address | 10 in 15 min | ban    |
+| `account-reset-distributed`  | `recovery` requests to one endpoint, every address    | 50 in 10 min | alert  |
+| `signup-probing`             | `signup` submissions from one address                 | 20 in 10 min | ban    |
+| `signup-server-errors`       | `signup` submissions answered 5xx, one address        | 5 in 10 min  | alert  |
+
+An access log cannot see which account a reset was for. An app that can should
+report each reset, password change, email change or MFA reset as a
+`THREATCRUSH_DETECTION` line (below) with severity `low`, category
+`app.password_reset`, `app.password_change`, `app.email_change`,
+`app.account_recovery` or `app.mfa_reset`, and an opaque `account`;
+`account-reset-burst` counts those with the nginx requests. After an alert,
+list the accounts whose password or email changed in the window and send their
+owners back through recovery: banning the address does not undo a reset it
+already made.
+
 ### Your own rules
 
 A rule in `/etc/threatcrush/rules.d/*.json` bans only if it sets
