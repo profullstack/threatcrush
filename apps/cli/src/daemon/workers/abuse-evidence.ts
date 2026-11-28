@@ -235,6 +235,10 @@ export function abuseipdbCategories(evidence: AbuseEvidence): number[] {
   if (rules.includes('sql')) cats.add(16); // SQL Injection
   if (rules.includes('xss') || rules.includes('rce') || rules.includes('lfi') || rules.includes('rfi')) cats.add(15);
   if (rules.includes('bot') || rules.includes('scrape') || rules.includes('paywall')) cats.add(19); // Bad Web Bot
+  // Account takeover: a reset burst is credential abuse across many accounts,
+  // signup probing is a tool hunting for a flaw in the form.
+  if (rules.includes('account-reset')) cats.add(18); // Brute-Force
+  if (rules.includes('signup-')) cats.add(15); // Hacking
 
   if (cats.size === 0) cats.add(15); // Hacking — a safe generic
   return [...cats].sort((a, b) => a - b);
