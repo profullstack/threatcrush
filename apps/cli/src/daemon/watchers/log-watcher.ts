@@ -5,6 +5,7 @@ import { LogTail } from '../../core/log-tail.js';
 import type { EventBus } from '../event-bus.js';
 import { assessNginxRequest, attackSeverity, autoDetectParser, classifySshAuth, isSshdProcess, parseAuthLog, parseCaddyAccessLog, parseNginxLog, sshdPeerIp } from '../../core/log-parser.js';
 import { insertEvent } from '../../core/state.js';
+import { classifyAccountFlow, redactAccountPath } from '../../core/account-flow.js';
 import type { ThreatEvent, EventCategory, EventSeverity } from '../../types/events.js';
 
 export interface LogSource {
@@ -165,15 +166,21 @@ export class LogWatcher {
       // The path (without querystring) and UA travel in details so aggregate
       // rules can group by endpoint and a UA rule can match the client — a
       // distributed paywall scrape is invisible per-IP but obvious per-endpoint.
-      const reqPath = (entry.fields.path || '').split('?')[0];
+      // A password reset, email change or signup (core/account-flow.ts). Its
+      // path can carry the reset token, so it is shown redacted everywhere:
+      // message, path, url.
+      const accountFlow = classifyAccountFlow(entry.fields.method, entry.fields.path);
+      const shownPath = accountFlow ? redactAccountPath(entry.fields.path || '') : entry.fields.path;
+      const reqPath = accountFlow ? shownPath : (entry.fields.path || '').split('?')[0];
       if (reqPath) details.path = reqPath;
+      if (accountFlow) details.account_flow = accountFlow;
       if (entry.fields.user_agent) details.ua = entry.fields.user_agent;
       // How the server answered, and the request as sent. Watchdog mode needs
       // both: a probe that came back 200 is a possible hole, the same probe
       // 404'd is noise — and the querystring is where the payload lives.
       if (Number.isFinite(status)) details.status = status;
       if (entry.fields.method) details.method = entry.fields.method;
-      if (entry.fields.path) details.url = entry.fields.path.slice(0, 2048);
+      if (shownPath) details.url = shownPath.slice(0, 2048);
       const agentDbHost = entry.fields.host?.toLowerCase();
       const isAgentDbApi = AGENTDB_API_PATH.test(reqPath)
         && (!agentDbHost || agentDbHost === AGENTDB_HOST);
@@ -198,20 +205,26 @@ export class LogWatcher {
       }
       if (attack) {
         severity = attack;
-        message = `Attack [${type}]: ${entry.fields.method} ${isAgentDbApi ? reqPath : entry.fields.path}`;
+        message = `Attack [${type}]: ${entry.fields.method} ${isAgentDbApi ? reqPath : shownPath}`;
       } else if (isAgentDbApi) {
         severity = status >= 500 ? 'medium' : status >= 400 ? 'low' : 'info';
         message = `AgentDB API ${status}: ${entry.fields.method} ${reqPath}`;
       } else if (status >= 500) {
         severity = 'medium';
-        message = `Server error ${status}: ${entry.fields.method} ${entry.fields.path}`;
+        message = `Server error ${status}: ${entry.fields.method} ${shownPath}`;
       } else if (status >= 400) {
         severity = 'low';
-        message = `Client error ${status}: ${entry.fields.method} ${entry.fields.path}`;
+        message = `Client error ${status}: ${entry.fields.method} ${shownPath}`;
       } else if (crs.score > 0) {
         // Matched, but below the threshold: worth seeing, not worth a ban.
         severity = 'low';
-        message = `Suspicious [${type}] (score ${crs.score}/${crs.threshold}): ${entry.fields.method} ${entry.fields.path}`;
+        message = `Suspicious [${type}] (score ${crs.score}/${crs.threshold}): ${entry.fields.method} ${shownPath}`;
+      } else if (accountFlow) {
+        // Answered 2xx/3xx and scored nothing: every other such request is
+        // dropped here. One reset is a person who forgot; the account-* and
+        // signup-* rules count them.
+        severity = 'low';
+        message = `Account ${accountFlow} ${Number.isFinite(status) ? status : '-'}: ${entry.fields.method} ${shownPath}`;
       } else {
         return;
       }

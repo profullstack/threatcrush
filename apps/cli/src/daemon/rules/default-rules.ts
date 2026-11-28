@@ -399,6 +399,124 @@ export const DEFAULT_RULES: DetectionRule[] = [
     },
     enabled: true,
   },
+  // ── Account takeover ────────────────────────────────────────────────────
+  // Modelled on the College Board breach (2026-11-26): a flaw in the
+  // professional-account signup page, then password resets on many student
+  // accounts from ONE device. Every reset answered 200, which the daemon used
+  // to drop. log-watcher now tags reset/change/signup requests with
+  // `details.account_flow` (core/account-flow.ts) whatever they answered, and
+  // an app can report the same from inside (THREATCRUSH_DETECTION with category
+  // app.password_reset, app.password_change, app.email_change,
+  // app.account_recovery or app.mfa_reset; severity low, the rule decides).
+  {
+    // A person who forgot their password asks two or three times. Ten resets,
+    // changes or recovery emails from one address in fifteen minutes is
+    // somebody working through a list of accounts (or bombing one inbox),
+    // whether the answers were 200s or 404s for addresses that do not exist.
+    id: 'account-reset-burst',
+    title: 'Password Reset Burst',
+    description: 'One source requested password resets, password or email changes for many accounts',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'app-detection', 'web'],
+    match: {
+      field: 'account_flow',
+      operator: 'equals',
+      value: 'recovery',
+      or: [
+        {
+          field: 'app_category',
+          operator: 'regex',
+          value: '^app\\.(?:password_reset|password_change|email_change|account_recovery|mfa_reset)$',
+        },
+      ],
+    },
+    threshold: 10,
+    window_seconds: 900,
+    cooldown_seconds: 900,
+    tags: ['web', 'account-takeover', 'password-reset', 'credential'],
+    remediation: {
+      action: 'block',
+      description: 'Block the source, then check which accounts it reset or changed and force their owners back through recovery',
+    },
+    enabled: true,
+  },
+  {
+    // The distributed twin: resets spread over a proxy pool so no address
+    // passes ten. Alert only (nobody single to ban); the endpoint in the alert
+    // is where to put a per-account and global rate limit. Tune above the
+    // endpoint's normal rate: a site with millions of users resets more.
+    id: 'account-reset-distributed',
+    title: 'Distributed Password Reset Wave',
+    description: 'A password reset or credential change endpoint is taking requests from many addresses at once',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'web'],
+    match: { field: 'account_flow', operator: 'equals', value: 'recovery' },
+    group_by: 'endpoint',
+    threshold: 50,
+    window_seconds: 600,
+    cooldown_seconds: 1800,
+    tags: ['web', 'account-takeover', 'password-reset', 'distributed'],
+    remediation: {
+      action: 'alert',
+      description: 'Rate-limit this endpoint per account and globally; review which accounts changed password or email in the window',
+    },
+    enabled: true,
+  },
+  {
+    // An automated tool (College Board says AI-driven) finding a flaw in a
+    // signup form submits it over and over with different payloads. A person
+    // signing up fixes a field or two; twenty submissions in ten minutes from
+    // one address is a fuzzer or an account factory.
+    id: 'signup-probing',
+    title: 'Signup Form Probing',
+    description: 'One source submitted the account signup form many times',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'web'],
+    match: { field: 'account_flow', operator: 'equals', value: 'signup' },
+    threshold: 20,
+    window_seconds: 600,
+    cooldown_seconds: 900,
+    tags: ['web', 'account-takeover', 'signup', 'fuzzing'],
+    remediation: {
+      action: 'block',
+      description: 'Block the source and check the accounts it created and what they could reach',
+    },
+    enabled: true,
+  },
+  {
+    // Signup answering 5xx to one address is input the handler did not expect:
+    // the trace of a fuzzer finding the kind of flaw College Board was breached
+    // through. Alert, not block: an outage 500s real people too. Look at the
+    // app's error log for those requests.
+    id: 'signup-server-errors',
+    title: 'Signup Form Server Errors',
+    description: 'The account signup form returned server errors to one source repeatedly',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'web'],
+    match: {
+      field: 'account_flow',
+      operator: 'equals',
+      value: 'signup',
+      and: [{ field: 'status', operator: 'regex', value: '^5\\d\\d$' }],
+    },
+    threshold: 5,
+    window_seconds: 600,
+    cooldown_seconds: 1800,
+    tags: ['web', 'account-takeover', 'signup', 'fuzzing'],
+    remediation: {
+      action: 'alert',
+      description: 'Find these requests in the app error log: an unhandled signup input may be an exploitable flaw',
+    },
+    enabled: true,
+  },
   {
     // `high` for the same reason as web-scanner-detection: as `medium` it fired
     // 21 times on dev1 without a single ban. It also matches network-monitor's

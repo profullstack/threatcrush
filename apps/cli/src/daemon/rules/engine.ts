@@ -236,7 +236,11 @@ export class RuleEngine {
 
   private matchesCondition(event: ThreatEvent, match: RuleMatch): boolean {
     const fieldValue = this.getFieldValue(event, match.field);
-    if (fieldValue === undefined) return false;
+    // A missing field fails this condition, not its `or` alternatives: a rule
+    // matching `account_flow` OR `app_category` sees events carrying only one.
+    if (fieldValue === undefined) {
+      return match.or ? match.or.some(m => this.matchesCondition(event, m)) : false;
+    }
 
     const strValue = String(fieldValue);
     let result = false;
