@@ -140,7 +140,7 @@ export default function TrafficLive({ initial }: { initial: CommunitySummary }) 
               </tbody>
             </table>
           </div>
-          <p className="mt-2 text-xs text-tc-text-dim">Host octet hidden. Full addresses are in the key-gated blocklist feed.</p>
+          <p className="mt-2 text-xs text-tc-text-dim">Host octet hidden. Full addresses are in the public blocklist (/api/traffic/public.txt).</p>
         </section>
 
         {/* Top rules */}
