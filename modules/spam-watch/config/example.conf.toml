@@ -24,7 +24,8 @@ block = true
 # them: POST /check {"ip","kind","username","email","body","honeypot"}
 # answers {"verdict":"allow|review|block","signals":[...]}.
 # check_listen = "127.0.0.1:8789"
-# check_token = "a-long-random-string"
+# A long random string apps send as "Authorization: Bearer ...":
+# check_token = "..."
 # Your own office, monitors and load testers.
 ignore_ips = []
 # A tc_agent_ key for the entitlement check. Leave unset to use the session
