@@ -11,7 +11,7 @@ import { NetworkMonitor } from '../modules/network-monitor/index.js';
 import { DnsMonitor } from '../modules/dns-monitor/index.js';
 import { loadModuleConfigs } from '../core/config.js';
 import { BUILTIN_MODULES } from '../core/builtin-modules.js';
-import { getModuleState, setModuleState } from '../core/state.js';
+import { getModuleState, insertEvent, setModuleState } from '../core/state.js';
 import type { ModuleConfig, ModuleManifest } from '../types/config.js';
 import type { ThreatEvent } from '../types/events.js';
 import type { ModuleAlert, ThreatCrushModule } from '../types/module.js';
@@ -285,7 +285,13 @@ export class ModuleHost {
     return {
       config: hosted.config || { enabled: true },
       logger: this.loggerFor(hosted.name),
-      emit: (event: ThreatEvent) => this.bus.publish(event),
+      // Stored like a watcher's events, so a module's evidence counts where the
+      // ledger is read: the abuse-reporter's corroboration bar and its
+      // StopForumSpam identity (spam-watch's details.form_spam) come from it.
+      emit: (event: ThreatEvent) => {
+        try { insertEvent(event); } catch { /* db optional */ }
+        this.bus.publish(event);
+      },
       subscribe: (eventType: string, handler: (event: ThreatEvent) => void) => {
         this.bus.on('event', (event) => {
           if (event.category === eventType || event.module === eventType) handler(event);

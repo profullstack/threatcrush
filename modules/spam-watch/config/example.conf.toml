@@ -1,0 +1,32 @@
+[modules.spam-watch]
+enabled = true
+# StopForumSpam lookups (free, no key) for addresses that submit forms.
+# Emails are sent as an MD5 hash, never in clear.
+sfs = true
+sfs_min_confidence = 50
+# Usernames collide ("admin", "john"): only very confident hits count.
+sfs_username_min_confidence = 90
+# One address: this many signups/comments/contacts in the window is a burst.
+burst_threshold = 10
+burst_window_seconds = 600
+# One /24 (IPv6 /48): this many signups in the window, from at least
+# subnet_min_ips addresses.
+subnet_threshold = 10
+subnet_window_seconds = 3600
+subnet_min_ips = 3
+# Links in one submission (check endpoint) that make it link-stuffed.
+link_threshold = 3
+# Different signals needed to ban (never below 2). One signal only alerts.
+min_signals = 2
+# false: alert even at two signals, never ban.
+block = true
+# Optional local check endpoint apps can POST submissions to before accepting
+# them: POST /check {"ip","kind","username","email","body","honeypot"}
+# answers {"verdict":"allow|review|block","signals":[...]}.
+# check_listen = "127.0.0.1:8789"
+# check_token = "a-long-random-string"
+# Your own office, monitors and load testers.
+ignore_ips = []
+# A tc_agent_ key for the entitlement check. Leave unset to use the session
+# `threatcrush login` saved for the user the daemon runs as.
+# api_key = "tc_agent_..."

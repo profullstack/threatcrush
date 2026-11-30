@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { entitlementFor, latestPeriodEnd, modulePlan, paidModule, PAID_MODULES } from "@/lib/paid-modules";
+import {
+  entitlementFor,
+  hourlyPrice,
+  latestPeriodEnd,
+  moduleSalesEnabled,
+  modulePlan,
+  monthlyEquivalent,
+  paidModule,
+  PAID_MODULES,
+} from "@/lib/paid-modules";
 
 const NOW = Date.parse("2026-10-17T12:00:00Z");
 const LW = PAID_MODULES["link-watch"];
@@ -27,6 +36,28 @@ describe("paid modules", () => {
     expect(paidModule("constructor")).toBeNull();
     expect(modulePlan(LW, "monthly")?.months).toBe(1);
     expect(modulePlan(LW, "lifetime")).toBeNull();
+  });
+
+  it("prices spam-watch at $0.006/hour, sold as prepaid 720-hour blocks, on sale by default", () => {
+    const sw = paidModule("spam-watch")!;
+    expect(sw.hourly_usd).toBe(0.006);
+    expect(hourlyPrice(sw)).toBe("$0.006/hour");
+    expect(monthlyEquivalent(sw)).toBe(4.38);
+    expect(modulePlan(sw, "monthly")).toMatchObject({ months: 1, hours: 720, amount_usd: 4.32 });
+    expect(modulePlan(sw, "yearly")).toMatchObject({ months: 12, hours: 8640, amount_usd: 51.84 });
+    const before = process.env.SPAM_WATCH_SALES_ENABLED;
+    try {
+      delete process.env.SPAM_WATCH_SALES_ENABLED;
+      expect(moduleSalesEnabled(sw)).toBe(true);
+      process.env.SPAM_WATCH_SALES_ENABLED = "false";
+      expect(moduleSalesEnabled(sw)).toBe(false);
+      // Link Watch keeps its explicit opt-in.
+      delete process.env.LINK_WATCH_SALES_ENABLED;
+      expect(moduleSalesEnabled(LW)).toBe(false);
+    } finally {
+      if (before === undefined) delete process.env.SPAM_WATCH_SALES_ENABLED;
+      else process.env.SPAM_WATCH_SALES_ENABLED = before;
+    }
   });
 
   it("latestPeriodEnd ignores unsettled rows", () => {

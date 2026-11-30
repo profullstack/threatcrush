@@ -16,6 +16,7 @@ export interface CatalogPlan {
   name: string;
   months: number | null;
   amount_usd: number;
+  hours?: number;
 }
 
 export interface CatalogProduct {

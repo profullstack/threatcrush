@@ -6,6 +6,8 @@ import type { EventBus } from '../event-bus.js';
 import { assessNginxRequest, attackSeverity, autoDetectParser, classifySshAuth, isSshdProcess, parseAuthLog, parseCaddyAccessLog, parseNginxLog, sshdPeerIp } from '../../core/log-parser.js';
 import { insertEvent } from '../../core/state.js';
 import { classifyAccountFlow, redactAccountPath } from '../../core/account-flow.js';
+import { forgeArchiveRepo, isForgeArchiveRequest } from '../../core/forge-archive.js';
+import { classifyFormFlow } from '../../core/form-flow.js';
 import type { ThreatEvent, EventCategory, EventSeverity } from '../../types/events.js';
 
 export interface LogSource {
@@ -174,6 +176,17 @@ export class LogWatcher {
       const reqPath = accountFlow ? shownPath : (entry.fields.path || '').split('?')[0];
       if (reqPath) details.path = reqPath;
       if (accountFlow) details.account_flow = accountFlow;
+      // A source-archive download from a code forge (core/forge-archive.ts),
+      // and a comment/contact/guestbook submission (core/form-flow.ts): both
+      // answer 200 when abused, so both are tagged and kept below.
+      const forgeArchive = !accountFlow && isForgeArchiveRequest(entry.fields.method, entry.fields.path);
+      if (forgeArchive) {
+        details.forge_archive = true;
+        const repo = forgeArchiveRepo(entry.fields.path || '');
+        if (repo) details.repo = repo;
+      }
+      const formFlow = accountFlow || forgeArchive ? null : classifyFormFlow(entry.fields.method, entry.fields.path);
+      if (formFlow) details.form_flow = formFlow;
       if (entry.fields.user_agent) details.ua = entry.fields.user_agent;
       // How the server answered, and the request as sent. Watchdog mode needs
       // both: a probe that came back 200 is a possible hole, the same probe
@@ -225,6 +238,15 @@ export class LogWatcher {
         // signup-* rules count them.
         severity = 'low';
         message = `Account ${accountFlow} ${Number.isFinite(status) ? status : '-'}: ${entry.fields.method} ${shownPath}`;
+      } else if (forgeArchive) {
+        // One archive is someone downloading a release; the forge-archive-*
+        // rules count the crawl.
+        severity = 'low';
+        message = `Forge archive ${Number.isFinite(status) ? status : '-'}: ${entry.fields.method} ${reqPath}`;
+      } else if (formFlow) {
+        // One comment is a reader; spam-watch counts the run.
+        severity = 'low';
+        message = `Form ${formFlow} ${Number.isFinite(status) ? status : '-'}: ${entry.fields.method} ${reqPath}`;
       } else {
         return;
       }
