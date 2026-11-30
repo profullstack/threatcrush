@@ -6,6 +6,7 @@ import {
   configureAttackDetection,
   parseAuthMessage,
   detectAttackPattern,
+  isCodeForgeBrowse,
   parseAuthLog,
   parseNginxLog,
 } from '../log-parser.js';
@@ -110,6 +111,48 @@ function line(request: string, { referer = '-', ua = 'Mozilla/5.0' } = {}): Ngin
   if (!entry) throw new Error(`unparseable: ${request}`);
   return entry;
 }
+
+describe('code-forge repository browsing is not an OS file access attempt (2026-11-30: 63 crawlers banned from a Forgejo host)', () => {
+  afterEach(() => configureAttackDetection(undefined));
+
+  it('does not score repo pages that show files named .env.example, package.json or .gitignore', () => {
+    // Real requests that each banned a crawler on one request.
+    for (const path of [
+      '/bbs.profullstack/logicsrc/src/commit/bad2ed508bdb2b74cae20fdb3bc940e5a81feb7e/.env.example',
+      '/bbs.profullstack/logicsrc/rss/branch/sitemap-xml-app/package.json',
+      '/bbs.profullstack/logicsrc/src/commit/14fe9d608f61ab97887bc6c4afaa427802c68239/.gitignore',
+      '/bbs.profullstack/logicsrc/raw/commit/692bfa0a2ad78bba4619a1c258466f62348ae216/package.json',
+      '/user/login?redirect_to=%2Fbbs.profullstack%2Flogicsrc%2Fsrc%2Fcommit%2F9942ef8dc69c%2F.env.example',
+      '/group/sub/project/-/blob/main/config.json',
+      '/owner/repo/blob/main/.gitignore',
+    ]) {
+      const assessment = assessNginxRequest(line(`GET ${path} HTTP/2.0`));
+      expect(assessment.matches.map((m) => m.id), path).not.toContain(930120);
+      expect(assessment.matches.map((m) => m.id), path).not.toContain(930130);
+      expect(attackSeverity(assessment), path).toBeNull();
+    }
+  });
+
+  it('still flags the same file names outside a forge route', () => {
+    for (const path of ['/.env', '/package.json', '/config.json', '/static/.gitignore']) {
+      expect(attackSeverity(assessNginxRequest(line(`GET ${path} HTTP/1.1`))), path).not.toBeNull();
+    }
+  });
+
+  it('still flags traversal and injection on a forge route', () => {
+    expect(attackSeverity(assessNginxRequest(line('GET /o/r/src/branch/main/../../../../etc/passwd HTTP/1.1')))).not.toBeNull();
+    expect(attackSeverity(assessNginxRequest(line("GET /o/r/src/branch/main/x?id=1'%20UNION%20SELECT%20password%20FROM%20users-- HTTP/1.1")))).not.toBeNull();
+  });
+
+  it('only exempts forge routes, and redirects that point at one', () => {
+    expect(isCodeForgeBrowse('/o/r/src/commit/abc123/.gitignore')).toBe(true);
+    expect(isCodeForgeBrowse('/user/login?redirect_to=%2Fo%2Fr%2Fsrc%2Fbranch%2Fmain%2Fpackage.json')).toBe(true);
+    expect(isCodeForgeBrowse('/user/login?redirect_to=%2F.env')).toBe(false);
+    expect(isCodeForgeBrowse('/user/login?redirect_to=https%3A%2F%2Fevil.example%2Fo%2Fr%2Fsrc%2Fbranch%2Fx%2F')).toBe(false);
+    expect(isCodeForgeBrowse('/.env')).toBe(false);
+    expect(isCodeForgeBrowse('/wp-admin/src/branch/x/')).toBe(false);
+  });
+});
 
 describe('web attack detection (OWASP CRS, PL1)', () => {
   afterEach(() => configureAttackDetection(undefined));

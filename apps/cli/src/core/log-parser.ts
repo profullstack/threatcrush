@@ -304,6 +304,44 @@ export function assessNginxRequest(entry: NginxLogEntry): CrsAssessment {
     // nginx logs an absent header as `-`.
     userAgent: user_agent && user_agent !== '-' ? loggedBytes(user_agent) : undefined,
     referer: referer && referer !== '-' ? loggedBytes(referer) : undefined,
+  }, isCodeForgeBrowse(path) ? FORGE_BROWSE_EXCLUDE : {});
+}
+
+/**
+ * 930120 (OS File Access Attempt) and 930130 (Restricted File Access Attempt)
+ * match file NAMES like .gitignore, package.json, config.json and .env.example.
+ * On a self-hosted code forge those names are what every repository page
+ * shows, so crawlers browsing a public repo scored CRITICAL on one request
+ * each and were banned (63 IPs in minutes on one Forgejo host). Only those two
+ * rules are dropped on forge browse routes: traversal (930100/930110),
+ * injection and every other rule still run.
+ */
+const FORGE_BROWSE_EXCLUDE = { exclude: new Set([930120, 930130]) } as const;
+
+// Forgejo/Gitea: /<owner>/<repo>/(src|raw|blame|commits|...)/(branch|commit|tag)/...
+const GITEA_BROWSE = /^\/[^/?#]+\/[^/?#]+\/(?:src|raw|blame|commits|rss|atom|media|lfs)\/(?:branch|commit|tag)\//i;
+// GitLab: /<group>[/<sub>...]/<project>/-/(blob|raw|tree|blame|commits)/...
+const GITLAB_BROWSE = /^\/(?:[^/?#]+\/)+-\/(?:blob|raw|tree|blame|commits)\//i;
+// GitHub-style (and Forgejo's mirror links): /<owner>/<repo>/(blob|tree|raw)/<ref>/...
+const GITHUB_BROWSE = /^\/[^/?#]+\/[^/?#]+\/(?:blob|tree|raw)\/[^/?#]+\//i;
+// Login pages carry the page they were sent from, e.g. /user/login?redirect_to=%2Fo%2Fr%2Fsrc%2F...
+const REDIRECT_PARAMS = ['redirect_to', 'redirect', 'return_to', 'next'];
+
+function isForgeRoute(p: string): boolean {
+  return GITEA_BROWSE.test(p) || GITLAB_BROWSE.test(p) || GITHUB_BROWSE.test(p);
+}
+
+/** True for a code-forge repository browse URL, or a login redirect back to one. */
+export function isCodeForgeBrowse(uri: string): boolean {
+  const q = uri.indexOf('?');
+  const path = q >= 0 ? uri.slice(0, q) : uri;
+  if (isForgeRoute(path)) return true;
+  if (q < 0) return false;
+  let params: URLSearchParams;
+  try { params = new URLSearchParams(uri.slice(q + 1)); } catch { return false; }
+  return REDIRECT_PARAMS.some((name) => {
+    const v = params.get(name);
+    return v !== null && v.startsWith('/') && isForgeRoute(v);
   });
 }
 
