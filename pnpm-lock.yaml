@@ -392,14 +392,14 @@ importers:
         specifier: ^0.2.0
         version: 0.2.0
       '@profullstack/throttle':
-        specifier: ^0.5.1
-        version: 0.5.1
+        specifier: ^0.5.2
+        version: 0.5.2
       '@profullstack/webhooks':
         specifier: 0.2.1
         version: 0.2.1
       '@profullstack/x402-gateway':
-        specifier: ^0.18.4
-        version: 0.18.4
+        specifier: ^0.20.0
+        version: 0.20.0
       '@sentry/node':
         specifier: ^11.9.0
         version: 11.9.0(rollup@4.65.1)
@@ -2438,16 +2438,16 @@ packages:
       react:
         optional: true
 
-  '@profullstack/throttle@0.5.1':
-    resolution: {integrity: sha512-/NNyN+ISI+7WeCD5nZbQL4bd/+TegUOOmDtkxljaiMsBKKIIXVofRX8O49dYm/YXpHBc/BYfr5R6jAS6zynqXQ==}
+  '@profullstack/throttle@0.5.2':
+    resolution: {integrity: sha512-5sb9j8ue7md8QFatIx9vcyQ7rWfr/1r98szAdckHc+/8cxo81iT942weGqgS8PI/Fph5FA2nS6pbaiNvnkhQ7w==}
     engines: {node: '>=20.11'}
 
   '@profullstack/webhooks@0.2.1':
     resolution: {integrity: sha512-QHeSkpu4O44oJ620qhQqxqFlD3u/OhupmXRnBHw4MGKuDTa0R+Y/727nnF7psSHxxSfnbWfNuVl15z3IXuaZiw==}
     engines: {node: '>=20'}
 
-  '@profullstack/x402-gateway@0.18.4':
-    resolution: {integrity: sha512-Glff1R6FvaYbiZK+zJv+vB11DOxUU7zQt9yIw/aLrVnta9OTqkULnGzqLy62egL6BZbxtVfW3kx/yHXiZOKVAw==}
+  '@profullstack/x402-gateway@0.20.0':
+    resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
     engines: {node: '>=20.11'}
 
   '@radix-ui/react-compose-refs@1.0.0':
@@ -10266,13 +10266,13 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
 
-  '@profullstack/throttle@0.5.1':
+  '@profullstack/throttle@0.5.2':
     dependencies:
-      '@profullstack/x402-gateway': 0.18.4
+      '@profullstack/x402-gateway': 0.20.0
 
   '@profullstack/webhooks@0.2.1': {}
 
-  '@profullstack/x402-gateway@0.18.4':
+  '@profullstack/x402-gateway@0.20.0':
     dependencies:
       '@profullstack/keys': 0.1.0
 
