@@ -69,9 +69,20 @@ export function parseCaddyAccessLog(line: string): NginxLogEntry | null {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return null;
   const req = request as Record<string, unknown>;
   const host = typeof req.host === 'string' ? req.host.toLowerCase() : '';
-  if (host !== 'agent.database.pit.world') return null;
   const required = [req.method, req.uri, entry.status, entry.size];
   if (required.some((value) => typeof value !== 'string' && typeof value !== 'number')) return null;
+
+  // Every vhost is parsed, like an Nginx line. This used to return null for
+  // any host but AgentDB, so a box that pointed the log-watcher at a shared
+  // Caddy log got zero web events and every scanner went unseen.
+  // The query string stays on the path (as Nginx logs it) because injection
+  // payloads live there. AgentDB alone drops it: its API takes access tokens
+  // as query parameters and those must never reach an alert.
+  const uri = String(req.uri);
+  const path = host === AGENTDB_CADDY_HOST ? uri.split('?')[0] : uri;
+  const headers = req.headers && typeof req.headers === 'object' && !Array.isArray(req.headers)
+    ? req.headers as Record<string, unknown>
+    : {};
 
   const timestamp = typeof entry.ts === 'number' ? new Date(entry.ts * 1000) : new Date();
   return {
@@ -81,15 +92,24 @@ export function parseCaddyAccessLog(line: string): NginxLogEntry | null {
     fields: {
       ip: typeof req.client_ip === 'string' ? req.client_ip : (typeof req.remote_ip === 'string' ? req.remote_ip : ''),
       method: String(req.method),
-      path: String(req.uri).split('?')[0],
+      path,
       protocol: typeof req.proto === 'string' ? req.proto : '',
       status: String(entry.status),
       size: String(entry.size),
-      referer: '',
-      user_agent: '',
+      referer: firstHeader(headers, 'Referer'),
+      user_agent: firstHeader(headers, 'User-Agent'),
       host,
     },
   };
+}
+
+const AGENTDB_CADDY_HOST = 'agent.database.pit.world';
+
+/** Caddy logs each request header as an array of values. */
+function firstHeader(headers: Record<string, unknown>, name: string): string {
+  const v = headers[name];
+  if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
+  return typeof v === 'string' ? v : '';
 }
 
 export function parseAuthLog(line: string): AuthLogEntry | null {

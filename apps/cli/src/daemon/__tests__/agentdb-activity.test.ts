@@ -106,6 +106,33 @@ describe('AgentDB activity detection from reverse-proxy access logs', () => {
     expect(firedRules(published!, 3)).toContain('agentdb-large-query-exports');
   });
 
+  it('reads Caddy JSON access records for any other vhost, with the user agent', () => {
+    let published: ThreatEvent | undefined;
+    const bus = { publish: (event: ThreatEvent) => { published = event; } } as unknown as EventBus;
+    const watcher = new LogWatcher(bus, []) as unknown as { process(line: string, src: typeof CADDY_SOURCE): void };
+    watcher.process(JSON.stringify({
+      logger: 'http.log.access.log0', ts: 1796030621,
+      request: { remote_ip: '198.51.100.7', method: 'GET', host: 'bbs.example', uri: '/.env', headers: { 'User-Agent': ['zgrab/0.x'] } },
+      status: 404, size: 0,
+    }), CADDY_SOURCE);
+    expect(published).toMatchObject({
+      module: 'log-watcher', source_ip: '198.51.100.7',
+      details: { host: 'bbs.example', path: '/.env', status: 404, ua: 'zgrab/0.x' },
+    });
+  });
+
+  it('keeps the query string on other vhosts so injection payloads are scored', () => {
+    let published: ThreatEvent | undefined;
+    const bus = { publish: (event: ThreatEvent) => { published = event; } } as unknown as EventBus;
+    const watcher = new LogWatcher(bus, []) as unknown as { process(line: string, src: typeof CADDY_SOURCE): void };
+    watcher.process(JSON.stringify({
+      logger: 'http.log.access.log0',
+      request: { remote_ip: '198.51.100.7', method: 'GET', host: 'shop.example', uri: "/item?id=1' UNION SELECT username,password FROM users--" },
+      status: 200, size: 900,
+    }), CADDY_SOURCE);
+    expect(published?.details?.crs_score).toBeGreaterThan(0);
+  });
+
   it('keeps query parameters out of AgentDB Caddy events', () => {
     let published: ThreatEvent | undefined;
     const bus = { publish: (event: ThreatEvent) => { published = event; } } as unknown as EventBus;
