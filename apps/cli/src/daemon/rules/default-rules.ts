@@ -399,6 +399,67 @@ export const DEFAULT_RULES: DetectionRule[] = [
     },
     enabled: true,
   },
+  // ── Code forge archive crawl ────────────────────────────────────────────
+  // A self-hosted Forgejo filled 11 GB of disk in November 2026: crawlers
+  // followed the "Download ZIP / TAR.GZ" link on every commit of every repo,
+  // and the forge built and cached each archive. Every request was a distinct
+  // URL answering 200, so no error rule and no endpoint rule saw it.
+  // log-watcher tags these `details.forge_archive` (core/forge-archive.ts).
+  {
+    // A person or a CI job fetches a release tarball or two. Twenty distinct
+    // archives in ten minutes from one address is a crawler walking commits.
+    // Verified search crawlers (FCrDNS Googlebot, bingbot) are spared by
+    // remediation whatever they trip, as for the paywall rules, and the ban
+    // follows the ladder.
+    id: 'forge-archive-crawl',
+    title: 'Code Forge Archive Crawl',
+    description: 'One source downloaded many repository archives (zip/tar.gz) from a code forge',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'web'],
+    match: { field: 'forge_archive', operator: 'equals', value: 'true' },
+    threshold: 20,
+    window_seconds: 600,
+    cooldown_seconds: 900,
+    tags: ['web', 'scraper', 'forge', 'archive', 'disk'],
+    remediation: {
+      action: 'block',
+      description:
+        'Block the crawler. Stop on-demand archives for good: Forgejo/Gitea [repository] DISABLE_DOWNLOAD_SOURCE_ARCHIVES = true '
+        + '(GitLab: limit or disable repository archive downloads), or rate-limit /archive/ at the proxy, and clear the archive cache '
+        + '(Forgejo/Gitea: delete_repo_archives cron or `forgejo admin` repo-archive cleanup)',
+    },
+    enabled: true,
+  },
+  {
+    // The distributed twin. The swarm that filled the Forgejo spread over many
+    // addresses, a few archives each, so it is counted across every address
+    // (each archive URL is unique, so per-endpoint grouping would see one hit
+    // each). Alert only: there is no single culprit to ban, and the fix is in
+    // the forge config or the proxy, not the firewall. Tune above the forge's
+    // normal download rate: a busy public forge serves more releases.
+    id: 'forge-archive-crawl-distributed',
+    title: 'Distributed Code Forge Archive Crawl',
+    description: 'A code forge is serving repository archives (zip/tar.gz) to many addresses at once',
+    version: '1.0.0',
+    category: 'web',
+    severity: 'high',
+    source_types: ['log-watcher', 'web'],
+    match: { field: 'forge_archive', operator: 'equals', value: 'true' },
+    group_by: 'global',
+    threshold: 150,
+    window_seconds: 600,
+    cooldown_seconds: 1800,
+    tags: ['web', 'scraper', 'forge', 'archive', 'disk', 'distributed'],
+    remediation: {
+      action: 'alert',
+      description:
+        'Set [repository] DISABLE_DOWNLOAD_SOURCE_ARCHIVES = true in Forgejo/Gitea app.ini (GitLab: restrict archive downloads), '
+        + 'or rate-limit /archive/ at the proxy (nginx limit_req with a constant key caps the whole swarm); check the archive cache size',
+    },
+    enabled: true,
+  },
   // ── Account takeover ────────────────────────────────────────────────────
   // Modelled on the College Board breach (2026-11-26): a flaw in the
   // professional-account signup page, then password resets on many student

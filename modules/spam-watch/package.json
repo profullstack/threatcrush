@@ -1,0 +1,33 @@
+{
+  "name": "threatcrush-module-spam-watch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Catches signup, comment and contact-form spammers as ThreatCrush events (paid module)",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Profullstack, Inc.",
+  "homepage": "https://threatcrush.com/spam-watch",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/profullstack/threatcrush.git",
+    "directory": "modules/spam-watch"
+  },
+  "keywords": ["threatcrush", "threatcrush-module", "spam", "stopforumspam", "signup-spam", "comment-spam"],
+  "files": ["dist", "mod.toml", "config", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@threatcrush/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

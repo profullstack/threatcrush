@@ -9,6 +9,8 @@ export interface CheckoutPlanView {
   name: string;
   months: number | null;
   amount_usd: number;
+  /** Prepaid hours, for modules billed by the hour. */
+  hours?: number;
 }
 
 export interface CheckoutMethodView {
@@ -21,6 +23,7 @@ const selectClass =
 
 function planLabel(p: CheckoutPlanView): string {
   if (p.months === null) return `$${p.amount_usd} one-time`;
+  if (p.hours) return `$${p.amount_usd} / ${p.hours.toLocaleString("en-US")} hours`;
   return `$${p.amount_usd} / ${p.months === 1 ? "month" : `${p.months} months`}`;
 }
 

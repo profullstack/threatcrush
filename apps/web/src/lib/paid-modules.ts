@@ -20,6 +20,8 @@ export interface ModulePlan {
   name: string;
   months: number;
   amount_usd: number;
+  /** Hours of service the plan buys, for modules priced by the hour. */
+  hours?: number;
 }
 
 export interface PaidModule {
@@ -28,7 +30,63 @@ export interface PaidModule {
   /** The page that explains it and how to buy it. */
   url: string;
   salesEnv: string;
+  /**
+   * On sale unless salesEnv is "false" (the price is set). Without it a module
+   * stays off until salesEnv is "true".
+   */
+  salesDefault?: boolean;
+  /** Price per hour of service, for modules billed by the hour. */
+  hourly_usd?: number;
   plans: ModulePlan[];
+}
+
+/**
+ * Hours in one billing month here: periods are PERIOD_DAYS_PER_MONTH (30)
+ * days, so a "1 month" plan buys 720 hours.
+ */
+export const HOURS_PER_PLAN_MONTH = 30 * 24;
+/** Hours in an average calendar month, for the "per month" figure shown. */
+export const HOURS_PER_MONTH = 730;
+
+/**
+ * Spam Watch is priced at 2x what it costs us to serve one subscriber for an
+ * hour (the owner's rule), and sold as prepaid blocks of hours, because
+ * module_subscriptions stores periods in months. The arithmetic is in
+ * modules/spam-watch/README.md: ~$0.0030/h of dev2 for the threatcrush.com
+ * stack, so $0.006/h. The smallest block is 720 h ($4.32): crypto network fees
+ * would eat a smaller charge.
+ */
+export const SPAM_WATCH_HOURLY_USD = 0.006;
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+function hourlyPlans(name: string, hourly: number): ModulePlan[] {
+  return [
+    {
+      id: "monthly",
+      name: `${name}, 720 hours (30 days)`,
+      months: 1,
+      hours: HOURS_PER_PLAN_MONTH,
+      amount_usd: cents(hourly * HOURS_PER_PLAN_MONTH),
+    },
+    {
+      id: "yearly",
+      name: `${name}, 8,640 hours (360 days)`,
+      months: 12,
+      hours: 12 * HOURS_PER_PLAN_MONTH,
+      amount_usd: cents(hourly * 12 * HOURS_PER_PLAN_MONTH),
+    },
+  ];
+}
+
+/** "$0.006/hour" for an hourly module. */
+export function hourlyPrice(mod: PaidModule): string | null {
+  return mod.hourly_usd ? `$${mod.hourly_usd}/hour` : null;
+}
+
+/** The hourly rate over an average month (730 h), e.g. 4.38. */
+export function monthlyEquivalent(mod: PaidModule): number | null {
+  return mod.hourly_usd ? cents(mod.hourly_usd * HOURS_PER_MONTH) : null;
 }
 
 export const PAID_MODULES: Record<string, PaidModule> = {
@@ -42,6 +100,15 @@ export const PAID_MODULES: Record<string, PaidModule> = {
       { id: "yearly", name: "Link Watch, 12 months", months: 12, amount_usd: 90 },
     ],
   },
+  "spam-watch": {
+    slug: "spam-watch",
+    name: "Spam Watch",
+    url: "https://threatcrush.com/spam-watch",
+    salesEnv: "SPAM_WATCH_SALES_ENABLED",
+    salesDefault: true,
+    hourly_usd: SPAM_WATCH_HOURLY_USD,
+    plans: hourlyPlans("Spam Watch", SPAM_WATCH_HOURLY_USD),
+  },
 };
 
 export function paidModule(slug: unknown): PaidModule | null {
@@ -49,7 +116,8 @@ export function paidModule(slug: unknown): PaidModule | null {
 }
 
 export function moduleSalesEnabled(mod: PaidModule): boolean {
-  return process.env[mod.salesEnv] === "true";
+  const flag = process.env[mod.salesEnv];
+  return mod.salesDefault ? flag !== "false" : flag === "true";
 }
 
 export function modulePlan(mod: PaidModule, id: unknown): ModulePlan | null {

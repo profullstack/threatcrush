@@ -1,0 +1,37 @@
+[module]
+name = "spam-watch"
+version = "0.1.0"
+description = "Catches signup, comment and contact-form spammers from access logs and StopForumSpam"
+author = "Profullstack, Inc."
+license = "SEE LICENSE IN LICENSE"
+homepage = "https://threatcrush.com/spam-watch"
+
+[module.pricing]
+type = "paid"
+url = "https://threatcrush.com/spam-watch"
+
+[module.requirements]
+threatcrush = ">=0.24.0"
+os = ["linux", "darwin", "win32"]
+capabilities = ["network:outbound"]
+
+[module.config.defaults]
+enabled = true
+api_url = "https://threatcrush.com"
+sfs = true
+sfs_min_confidence = 50
+sfs_username_min_confidence = 90
+burst_threshold = 10
+burst_window_seconds = 600
+subnet_threshold = 10
+subnet_window_seconds = 3600
+subnet_min_ips = 3
+link_threshold = 3
+min_signals = 2
+signal_ttl_seconds = 3600
+cooldown_seconds = 1800
+block = true
+check_listen = ""
+check_token = ""
+check_counts_submissions = false
+ignore_ips = []

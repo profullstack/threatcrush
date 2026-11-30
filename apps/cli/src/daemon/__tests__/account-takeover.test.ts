@@ -133,7 +133,7 @@ describe('log-watcher account-flow events', () => {
   });
 
   it('still drops an ordinary 200', () => {
-    expect(nginx('45.86.200.17', 'POST', '/api/comments', 200)).toBeUndefined();
+    expect(nginx('45.86.200.17', 'POST', '/api/orders', 200)).toBeUndefined();
   });
 });
 

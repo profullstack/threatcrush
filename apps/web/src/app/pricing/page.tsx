@@ -5,6 +5,7 @@ import { QuoteForm } from "@/components/QuoteForm";
 import { SITE_URL } from "@/lib/blog";
 import { catalog, SCAN_PRICE_USD, type CatalogProduct } from "@/lib/catalog";
 import { availableMethods } from "@/lib/checkout";
+import { hourlyPrice, monthlyEquivalent, PAID_MODULES } from "@/lib/paid-modules";
 import { DAILY_LIMIT, UPGRADE } from "@/lib/reputation";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Pricing: free agent, paid extras, $400 human-reviewed scan",
   description:
-    "ThreatCrush is free and open source. Reputation Pro is $15/mo, Link Watch $9/mo, and a human-reviewed security scan is $400. Pay with crypto or PayPal through CoinPay.",
+    "ThreatCrush is free and open source. Reputation Pro is $15/mo, Link Watch $9/mo, Spam Watch $0.006/hour, and a human-reviewed security scan is $400. Pay with crypto or PayPal through CoinPay.",
   alternates: { canonical: "/pricing" },
   openGraph: {
     title: "ThreatCrush pricing",
@@ -35,6 +36,13 @@ const LINK_WATCH = [
   "alerts on 404s, 5xx and dead hosts, with the page that links to it",
   "runs inside the daemon you already have",
   "per organization: every site and server included",
+];
+
+const SPAM_WATCH = [
+  "catches signup, comment and contact-form spammers",
+  "bursts, /24 account farms, link-stuffed posts, StopForumSpam hits",
+  "bans only on two different signals, never one",
+  "billed by the hour at 2x our cost, prepaid in 720-hour blocks",
 ];
 
 const SCAN = [
@@ -92,6 +100,9 @@ export default async function PricingPage({
   const { methods } = await availableMethods();
   const rep = products.find((p) => p.slug === "reputation-pro")!;
   const lw = products.find((p) => p.slug === "link-watch")!;
+  const sw = products.find((p) => p.slug === "spam-watch")!;
+  const swMod = PAID_MODULES["spam-watch"];
+  const swPrice = `${hourlyPrice(swMod)} (~$${monthlyEquivalent(swMod)}/mo)`;
   const scan = products.find((p) => p.slug === "scan")!;
 
   return (
@@ -112,7 +123,7 @@ export default async function PricingPage({
           </p>
         )}
 
-        <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-10 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           <Card title="Free" price="$0" bullets={FREE}>
             <a
               href="/auth/signup?next=/dashboard"
@@ -140,6 +151,17 @@ export default async function PricingPage({
               methods={methods}
               enabled={lw.enabled}
               cta="Turn on Link Watch"
+              returnPath="/pricing"
+            />
+          </Card>
+
+          <Card title="Spam Watch" price={swPrice} bullets={SPAM_WATCH}>
+            <CheckoutPanel
+              product={sw.slug}
+              plans={sw.plans}
+              methods={methods}
+              enabled={sw.enabled}
+              cta="Turn on Spam Watch"
               returnPath="/pricing"
             />
           </Card>
