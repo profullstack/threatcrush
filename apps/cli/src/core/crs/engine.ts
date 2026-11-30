@@ -464,7 +464,11 @@ export class CrsEngine {
     return hits;
   }
 
-  assess(request: HttpRequestView): CrsAssessment {
+  /**
+   * `exclude` drops rules for this one request (a per-request ctl:ruleRemoveById),
+   * before scoring, so the score and the attack type both stay consistent.
+   */
+  assess(request: HttpRequestView, opts: { exclude?: ReadonlySet<number> } = {}): CrsAssessment {
     const ctx = new RequestContext({
       method: request.method,
       uri: asBytes(request.uri),
@@ -489,6 +493,7 @@ export class CrsEngine {
     let score = 0;
     for (const compiled of this.rules) {
       if (!hit[compiled.index]) continue;
+      if (opts.exclude?.has(compiled.rule.id)) continue;
       const { id, msg, severity, tags } = compiled.rule;
       const points = SEVERITY_POINTS[severity];
       score += points;
