@@ -35,6 +35,20 @@ export {
 } from './deploy-rules';
 export type { DeployMatch, DeployRule, ParsedAuthorizedKey } from './deploy-rules';
 
+export {
+  autorunKind,
+  evaluateWorkspaceRules,
+  isDevcontainerPath,
+  isGitConfigPath,
+  isGitHookPath,
+  isSshConfigPath,
+  isWorkspaceFileName,
+  parseJsonc,
+  WALKER_RULES,
+  WORKSPACE_RULES,
+} from './workspace-rules';
+export type { WorkspaceMatch, WorkspaceRule } from './workspace-rules';
+
 export { ATTACK_VECTOR_SLUGS, ATTACK_VECTORS_BASE, attackVector } from './references';
 
 export { ControlAudit, SECURITY_CONTROLS } from './controls';

@@ -29,6 +29,7 @@ import {
 } from './secret-rules';
 import { evaluateTemplateRules, TEMPLATE_EXTENSIONS } from './template-rules';
 import { evaluateDeployRules } from './deploy-rules';
+import { evaluateWorkspaceRules } from './workspace-rules';
 import { evaluateWorkflowRules, isWorkflowPath } from './workflow-rules';
 import type { ScanFinding, ScanLanguage, Severity } from './types';
 import { severityRank } from './types';
@@ -772,7 +773,66 @@ export function scanText(
     });
   }
 
+  // ── Developer workspace ────────────────────────────────────────────────
+  //
+  // What in a checkout runs or leaks on the machine that opens, builds or
+  // points an agent at it: git config programs, editor tasks, devcontainer
+  // host commands, install hooks, agent settings, planted instructions. See
+  // `workspace-rules.ts`.
+  findings.push(...workspaceFindings(relativePath, text, language, lines, suppressions, inTests, inDocs));
+
   return findings;
+}
+
+function workspaceFindings(
+  relativePath: string,
+  text: string,
+  language: ScanLanguage,
+  lines: readonly string[],
+  suppressions: Suppressions,
+  inTests: boolean,
+  inDocs: boolean,
+): ScanFinding[] {
+  const out: ScanFinding[] = [];
+  for (const match of evaluateWorkspaceRules(relativePath, text, language)) {
+    const index = match.line - 1;
+    if (isSuppressed(suppressions, index, match.rule.id)) continue;
+
+    // Prose is where planted agent instructions live, so the rules aimed at
+    // it are not softened for being in documentation.
+    const soft = softening({
+      test: inTests,
+      docs: inDocs && !match.rule.docsAreTargets,
+      suppressed: foreignSecurityMark(lines[index] ?? ''),
+    });
+
+    out.push({
+      ruleId: match.rule.id,
+      title: match.rule.title,
+      file: relativePath,
+      line: match.line,
+      severity: soft ? 'low' : match.severity,
+      confidence: match.confidence,
+      message: soft ? `${match.message} (${CODE_SOFTENING[soft]})` : match.message,
+      consequence: match.rule.consequence,
+      fix: match.rule.fix,
+      reference: match.rule.reference,
+      cwe: match.rule.cwe,
+      excerpt: (lines[index] ?? '').trim().slice(0, 200),
+      category: 'code',
+    });
+  }
+  return out;
+}
+
+/**
+ * Workspace rules alone, for files only the walker reaches: `.git/config` and
+ * installed hooks. The credential and code engines are deliberately not run
+ * over git internals, where `actions/checkout` persists its token by design.
+ */
+export function scanWorkspaceFile(relativePath: string, text: string): ScanFinding[] {
+  const lines = text.split('\n');
+  return workspaceFindings(relativePath, text, languageOf(relativePath), lines, collectSuppressions(lines), false, false);
 }
 
 export function scanManifest(relativePath: string, filename: string, text: string): ScanFinding[] {
