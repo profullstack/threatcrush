@@ -136,6 +136,14 @@ describe("redirect URIs", () => {
 });
 
 describe("registration", () => {
+  it("omits unset optional metadata instead of returning null (mcp-remote rejects null logo_uri)", async () => {
+    const c = await newClient();
+    for (const k of ["client_uri", "logo_uri", "tos_uri", "policy_uri"]) expect(c).not.toHaveProperty(k);
+    expect(Object.values(c)).not.toContain(null);
+    const res = await register(json("https://threatcrush.com/api/oauth/register", { redirect_uris: [CLAUDE], logo_uri: "https://example.com/logo.png" }));
+    expect((await res.json()).logo_uri).toBe("https://example.com/logo.png");
+  });
+
   it("refuses confidential clients and bad redirects", async () => {
     const conf = await register(json("https://threatcrush.com/api/oauth/register", { redirect_uris: [CLAUDE], token_endpoint_auth_method: "client_secret_basic" }));
     expect(conf.status).toBe(400);
