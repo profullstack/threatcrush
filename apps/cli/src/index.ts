@@ -16,6 +16,7 @@ import {
   watchdogShowCommand,
 } from "./commands/watchdog.js";
 import { parseFailOn, scanCommand, type ScanFormat } from "./commands/scan.js";
+import { agenticScanCommand, parseBudget } from "./commands/agentic-scan.js";
 import { hostScanCommand } from "./commands/host-scan.js";
 import { registerRespond } from "./commands/respond.js";
 import { initCommand } from "./commands/init.js";
@@ -621,7 +622,29 @@ program
   .option("--verify-threshold <0-1>", "(--verify) dismiss a false positive only at or above this model confidence", "0.7")
   .option("--show-dismissed", "(--verify) list dismissed findings in the text report")
   .option("--no-upload", "do not save the results to your threatcrush.com org (also THREATCRUSH_UPLOAD=0)")
+  .option("--agentic", "LLM-driven SAST: threat model, chunked review, cited source->sink verification, triage, variant hunt (uploads code chunks to the model provider; see docs/agentic-sast.md)")
+  .option("--budget <tokens>", "(--agentic) total token budget, e.g. 400k or 2m; large repos are reviewed riskiest-first until it is spent", "400k")
+  .option("--models <list>", "(--agentic) ensemble: one lane per model, comma-separated; prefix c0mpute:, anthropic:, openai: or local: (default: house router, c0mpute first, paid fallback)")
+  .option("--out <file>", "(--agentic) write Semgrep-compatible JSON here")
+  .option("--sarif <file>", "(--agentic) write SARIF 2.1.0 here (GitHub code scanning)")
+  .option("--consensus <rule>", "(--agentic) keep findings confirmed by any model or a majority: any|majority", "any")
+  .option("--no-paid-fallback", "(--agentic) never fall back to OpenAI/Anthropic; code goes to c0mpute only")
+  .option("--c0mpute-timeout <seconds>", "(--agentic) per-call c0mpute timeout before the fallback is tried", "60")
+  .option("--concurrency <n>", "(--agentic) model calls in flight per lane", "4")
+  .option("--no-variants", "(--agentic) skip the variant hunt")
+  .option("--include-tests", "(--agentic) also review test, example and doc files")
   .action(async (targetPath: string, opts: {
+    agentic?: boolean;
+    budget?: string;
+    models?: string;
+    out?: string;
+    sarif?: string;
+    consensus?: string;
+    paidFallback?: boolean;
+    c0mputeTimeout?: string;
+    concurrency?: string;
+    variants?: boolean;
+    includeTests?: boolean;
     host?: boolean;
     localhost?: boolean;
     json?: boolean;
@@ -667,6 +690,45 @@ program
     } catch (err) {
       console.error(chalk.red((err as Error).message));
       process.exit(2);
+    }
+
+    if (opts.agentic) {
+      let budget: number;
+      try {
+        budget = parseBudget(opts.budget);
+      } catch (err) {
+        console.error(chalk.red((err as Error).message));
+        process.exit(2);
+      }
+      const consensus = (opts.consensus ?? "any").toLowerCase();
+      if (!["any", "majority"].includes(consensus)) {
+        console.error(chalk.red(`--consensus must be any or majority (got "${opts.consensus}")`));
+        process.exit(2);
+      }
+      const result = await agenticScanCommand(targetPath, {
+        format: format as ScanFormat,
+        out: opts.out ?? (format === "json" ? opts.output : undefined),
+        sarif: opts.sarif ?? (format === "sarif" ? opts.output : undefined),
+        budget,
+        models: opts.models ? opts.models.split(",") : undefined,
+        aiUrl: opts.aiUrl,
+        // Only an explicit --no-paid-fallback overrides AI_PAID_FALLBACK from the environment.
+        paidFallback: opts.paidFallback === false ? false : undefined,
+        c0mputeTimeoutMs: Math.max(5, Number(opts.c0mputeTimeout ?? "60") || 60) * 1000,
+        consensus: consensus as "any" | "majority",
+        concurrency: Math.max(1, Number.parseInt(opts.concurrency ?? "4", 10) || 4),
+        exclude: opts.exclude,
+        includeTests: opts.includeTests,
+        noVariants: opts.variants === false,
+        failOn,
+        pathPrefix: opts.pathPrefix,
+      });
+      if (result) {
+        const repo = repoTarget(targetPath);
+        const scope = [`path=${repo.sub}`, "agentic", opts.models ? `models=${opts.models}` : "", ...(opts.exclude ?? []).map((g) => `exclude=${g}`)].filter(Boolean).join(";");
+        await uploadResult(result, { source: "scan", target: repo.target, kind: "repo", scope, upload: opts.upload, machineReadable: format !== "text" });
+      }
+      return;
     }
 
     const result = await scanCommand(targetPath, {
