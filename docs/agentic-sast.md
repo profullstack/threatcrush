@@ -110,18 +110,89 @@ positive. Run 2 missed the cross-file SQL injection in `reports.py`. No safe
 look-alike was ever reported in either run: not the parameterised query, the
 constant `uptime` call, the escaped HTML, or `git rev-parse`.
 
-### RealVuln v2 and OWASP Benchmark Java (>100K LOC)
+### RealVuln v2 (9 targets, human-authored, not Kolega-hosted)
 
-Running at release time. Results go in a follow-up to this page: RealVuln v2
-on the 18 targets not hosted by Kolega (9-target LOC-spread subset first), and
-OWASP Benchmark Java (2,740 labelled servlets in a 388K-LOC tree), scored per
-file.
+Code at v0.26.0, budget 300K tokens per target, 2026-12-02. Targets were picked
+to span sizes from the 18 the clean-room rule allows (48 of the 66 are hosted
+under Kolega's GitHub orgs and are never cloned). Scoring follows the data
+card: same file, line within ±10, CWE in the acceptable list (or the same
+family; "strict-CWE R" drops the family rule). **FP counts every finding that
+matches no label**, including real bugs the labels miss, so precision is a
+floor. LOC is the dataset's figure.
 
-Interim, from the first finished RealVuln target (dsvpwa, 608 LOC, 32
-labelled vulnerabilities, budget 300K): **13 found, 0 false positives:
-precision 100%, recall 40.6%.** The pattern engine gets 15.6% recall at 71.4%
-precision on the same target. Many of the misses are classes a source review
-rarely proves: CWE-209, CWE-16, CWE-1021 and CWE-326.
+| target | LOC | agentic TP/FN/FP | agentic P | agentic R | strict-CWE R | pattern P | pattern R | LOC read | tokens | s |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| dvga | 2,007 | 8/28/3 | 72.7% | 22.2% | 19.4% | 3.2% | 2.8% | 100.0% | 205,309 | 2539 |
+| djangoat | 5,231 | 15/37/6 | 71.4% | 28.8% | 28.8% | 26.9% | 13.5% | 100.0% | 245,254 | 3917 |
+| dsvpwa | 608 | 13/19/0 | 100.0% | 40.6% | 40.6% | 71.4% | 15.6% | 100.0% | 137,134 | 1324 |
+| dsvw | 93 | 10/17/3 | 76.9% | 37.0% | 37.0% | 100.0% | 22.2% | 100.0% | 96,190 | 1255 |
+| flask-xss | 399 | 7/23/1 | 87.5% | 23.3% | 23.3% | 100.0% | 6.7% | 100.0% | 94,554 | 2050 |
+| threatbyte | 710 | 7/19/1 | 87.5% | 26.9% | 23.1% | 62.5% | 19.2% | 100.0% | 129,421 | 855 |
+| vampi | 452 | 4/11/4 | 50.0% | 26.7% | 26.7% | 66.7% | 13.3% | 100.0% | 113,386 | 1157 |
+| vulnpy | 2,490 | 19/61/2 | 90.5% | 23.8% | 23.8% | 100.0% | 11.3% | 100.0% | 248,188 | 2283 |
+| vulpy | 1,633 | 13/44/2 | 86.7% | 22.8% | 22.8% | 48.4% | 26.3% | 100.0% | 260,311 | 1406 |
+
+| bucket | targets | agentic P | agentic R | agentic F1 | pattern P | pattern R |
+|---|---:|---:|---:|---:|---:|---:|
+| <1K | 5 | 82.0% | 31.5% | 45.6% | 76.9% | 15.4% |
+| 1K-5K | 3 | 85.1% | 23.1% | 36.4% | 35.2% | 14.5% |
+| 5K-50K | 1 | 71.4% | 28.8% | 41.1% | 26.9% | 13.5% |
+| **all** | 9 | 81.4% | 27.0% | 40.6% | 42.3% | 14.6% |
+
+The agentic pass finds about twice what the pattern engine finds (27.0% vs
+14.6% recall) at almost twice its precision (81.4% vs 42.3%). Where it misses, by label (missed of total, location-only):
+- CWE-400 resource exhaustion: 17 of 18
+- CWE-352 CSRF: 14 of 17
+- CWE-79 XSS: 28 of 44 (mostly template-side)
+- CWE-200 info exposure: 11 of 17
+- CWE-918 SSRF: 10 of 17
+- CWE-306 missing auth: 8 of 9
+
+Injection does better:
+- CWE-89 SQLi: 11 of 19 found
+- CWE-78 command injection: 6 of 12
+- CWE-22 path traversal: 10 of 17
+
+The missed classes are mostly absences (no rate limit, no CSRF token, no auth
+check), which the verifier's "quote the sink" rule is built to be sceptical
+of. That strictness is deliberate: it is why precision holds.
+
+### OWASP Benchmark Java (>100K LOC)
+
+2,740 labelled test servlets (1,415 real vulnerabilities, 1,325 safe
+look-alikes) in a 388,181-LOC tree. Labels are per file, so a finding counts
+if it names a labelled file with the right CWE. Code at the follow-up to
+v0.26.0 (backoff and token fixes), budget **1M tokens**, 21 minutes,
+2026-12-02. c0mpute was down for most of the run, so it went mostly to
+Anthropic `claude-haiku-5-5`.
+
+| | found | missed | false positives | precision | recall | LOC read in full |
+|---|---:|---:|---:|---:|---:|---:|
+| agentic | 60 | 1,355 | **0** | **100%** | 4.2% | 4.7% |
+| pattern engine | | | | 59.5% | 22.1% | 100% |
+
+This is the scale claim tested honestly. The agentic scan does **not
+collapse to zero** at 388K LOC. It reads what the budget pays for,
+riskiest-first, and everything it reports holds up: no safe look-alike was
+confirmed. Recall scales with budget. At 1M tokens it read 4.7% of the
+tree, and a uniform 4.7% share of the 1,415 real files would be about 67, so
+60 found is consistent with most of what it read being caught. That is an
+estimate, because the harness does not record which labelled files were
+inside the read windows. Covering the whole tree at this rate would take on
+the order of 20M tokens.
+
+The first attempt at this run is the failure mode in Kolega's pitch:
+**0 findings, 183 LOC read**. c0mpute was out of capacity and the Anthropic key
+returned 429 (about 2 concurrent connections allowed), so the router parked
+both, and ~8,000 queued calls failed instantly. The fixes ship in this
+release:
+- a shared backoff that waits for the soonest provider;
+- an adaptive in-flight cap that halves on a 429;
+- output caps with room for models that think before answering.
+
+**For large repos, run the pattern engine for breadth and the agentic scan
+for confirmed, cited findings in the riskiest code.** Raise `--budget` as far
+as the spend allows.
 
 Reproduce with `pnpm --filter @threatcrush/agentic-sast bench -- realvuln|owasp-java|fixture`.
 The harness lives in `packages/agentic-sast/bench/`.

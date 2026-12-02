@@ -270,7 +270,7 @@ async function owaspJava(): Promise<void> {
   const raw = JSON.parse(readFileSync(join(DIR, 'results', 'raw', 'owasp-benchmark-java.json'), 'utf-8')) as AgenticReport;
   const fams = new Set(raw.findings.map((f) => `${f.file}|${cweFamily(f.cwe)}`));
   console.error(`  distinct (file, CWE family) findings: ${fams.size}`);
-  report('OWASP Benchmark Java (284K LOC, per-file labels)', [row]);
+  report('OWASP Benchmark Java (388K LOC, per-file labels)', [row]);
 }
 
 async function fixture(): Promise<void> {
