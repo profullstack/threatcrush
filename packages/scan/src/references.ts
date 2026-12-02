@@ -16,6 +16,7 @@ export const ATTACK_VECTOR_SLUGS = [
   'ci-forced-command-compose',
   'sftp-jail-reads-root',
   'planted-authorized-keys',
+  'untrusted-dev-workspace',
 ] as const;
 
 export type AttackVectorSlug = (typeof ATTACK_VECTOR_SLUGS)[number];

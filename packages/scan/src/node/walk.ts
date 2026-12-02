@@ -9,13 +9,15 @@
  */
 
 import {
-  closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync,
+  closeSync, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, statSync,
 } from 'node:fs';
-import { basename, dirname, extname, join, relative, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ControlAudit } from '../controls';
 import { attackVector } from '../references';
 import { isAuthorizedKeysPath } from '../deploy-rules';
 import { isEnvFileName, SENSITIVE_FILES } from '../secret-rules';
+import { isWorkspaceFileName, WALKER_RULES } from '../workspace-rules';
 import {
   collectSuppressions,
   languageOf,
@@ -23,6 +25,7 @@ import {
   SCAN_EXTENSIONS,
   scanManifest,
   scanText,
+  scanWorkspaceFile,
   SKIP_DIRS,
 } from '../text';
 import type { ScanFinding, ScanLanguage } from '../types';
@@ -259,7 +262,8 @@ export function scanPath(targetPath: string, options: ScanOptions = {}): ScanRep
       SCAN_EXTENSIONS.has(extension) ||
       filename.startsWith('.env') ||
       isEnvFileName(filename) ||
-      isAuthorizedKeysPath(filename);
+      isAuthorizedKeysPath(filename) ||
+      isWorkspaceFileName(filename);
 
     // A file with no extension gets one question asked of it before being
     // dismissed: does it start with a shebang? Executables are habitually named
@@ -270,7 +274,12 @@ export function scanPath(targetPath: string, options: ScanOptions = {}): ScanRep
     // the whole tree.
     const mayDeclareInterpreter = !scannable && !isManifest && extension === '';
 
+    checkFileMode(fullPath, relativePath, findings);
+
     if (!scannable && !isManifest && !mayDeclareInterpreter) {
+      if (NATIVE_LIBRARY.test(filename)) {
+        findings.push(walkerFinding('committed-native-executable', relativePath, `Native binary \`${filename}\` committed`));
+      }
       recordSensitiveFile(filename, relativePath, findings, []);
       return;
     }
@@ -306,6 +315,8 @@ export function scanPath(targetPath: string, options: ScanOptions = {}): ScanRep
         const prefix = Buffer.alloc(128);
         const read = readSync(handle, prefix, 0, prefix.length, 0);
         declared = languageOfShebang(prefix.subarray(0, read).toString('utf-8').split('\n', 1)[0] ?? '');
+        const kind = nativeExecutableKind(prefix.subarray(0, read));
+        if (kind) findings.push(walkerFinding('committed-native-executable', relativePath, `${kind} executable \`${filename}\` committed`));
         if (!declared) {
           // Not a script, but the name may still be the finding: `id_rsa` and
           // `id_ed25519` have no extension, and returning here without this
@@ -354,11 +365,46 @@ export function scanPath(targetPath: string, options: ScanOptions = {}): ScanRep
       return;
     }
 
+    // A bare repository sitting in the tree under a name other than `.git`.
+    const names = new Set(entries.map((e) => e.name));
+    if (
+      currentPath !== walkRoot &&
+      basename(currentPath) !== '.git' &&
+      names.has('HEAD') && names.has('objects') && names.has('refs') && names.has('config')
+    ) {
+      findings.push(
+        walkerFinding(
+          'git-dir-redirect',
+          toRelative(walkRoot, currentPath),
+          'Bare git repository embedded in the tree: a tool that runs git inside it uses its config and hooks',
+        ),
+      );
+    }
+
     for (const entry of entries) {
       const fullPath = join(currentPath, entry.name);
       const relativePath = toRelative(walkRoot, fullPath);
 
+      if (entry.isSymbolicLink()) {
+        if (!isExcluded(relativePath)) checkSymlink(fullPath, relativePath, walkRoot, findings);
+        continue;
+      }
+
       if (entry.isDirectory()) {
+        if (entry.name === '.git' && !isExcluded(relativePath)) {
+          inspectGitDir(fullPath, relativePath, walkRoot, findings);
+          continue;
+        }
+        if (entry.name === '.vscode' && !isExcluded(relativePath)) {
+          for (const name of VSCODE_FILES) {
+            const file = join(fullPath, name);
+            const text = readSmall(file, maxFileBytes);
+            if (text === null) continue;
+            filesScanned += 1;
+            findings.push(...scanText(toRelative(walkRoot, file), text));
+          }
+          continue;
+        }
         if (SKIP_DIRS.has(entry.name)) continue;
         // A directory match prunes the whole subtree and counts once, rather
         // than descending it to skip each file — the point is not to read it.
@@ -372,6 +418,10 @@ export function scanPath(targetPath: string, options: ScanOptions = {}): ScanRep
       if (!entry.isFile()) continue;
       if (isExcluded(relativePath)) {
         excluded += 1;
+        continue;
+      }
+      if (entry.name === '.git') {
+        checkGitFile(fullPath, relativePath, walkRoot, findings);
         continue;
       }
 
@@ -441,6 +491,185 @@ function recordSensitiveFile(
       category: 'file',
     });
     return;
+  }
+}
+
+// ── Workspace checks that need the filesystem ───────────────────────────────
+//
+// See `../workspace-rules.ts` for the rules these report under. None of them
+// can be read from text: a symlink's target, a mode bit, the shape of a
+// directory.
+
+const VSCODE_FILES = ['tasks.json', 'settings.json', 'mcp.json'];
+const NATIVE_LIBRARY = /\.(?:exe|dll|so|dylib)(?:\.\d+)*$/i;
+
+function walkerFinding(
+  id: (typeof WALKER_RULES)[number]['id'],
+  file: string,
+  message: string,
+  severity?: ScanFinding['severity'],
+): ScanFinding {
+  const rule = WALKER_RULES.find((r) => r.id === id)!;
+  return {
+    ruleId: rule.id,
+    title: rule.title,
+    file,
+    line: 1,
+    severity: severity ?? rule.severity,
+    confidence: rule.confidence,
+    message,
+    consequence: rule.consequence,
+    fix: rule.fix,
+    reference: rule.reference,
+    cwe: rule.cwe,
+    excerpt: '',
+    category: 'file',
+  };
+}
+
+function readSmall(path: string, maxBytes: number): string | null {
+  try {
+    const st = lstatSync(path);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    return readFileSync(path, 'utf-8');
+  } catch {
+    return null;
+  }
+}
+
+/** ELF, Mach-O or PE, from the first bytes. */
+export function nativeExecutableKind(prefix: Buffer): string | null {
+  if (prefix.length < 4) return null;
+  if (prefix[0] === 0x7f && prefix[1] === 0x45 && prefix[2] === 0x4c && prefix[3] === 0x46) return 'ELF';
+  const be = prefix.readUInt32BE(0);
+  if (be === 0xfeedface || be === 0xfeedfacf || be === 0xcefaedfe || be === 0xcffaedfe) return 'Mach-O';
+  // 0xcafebabe is both a universal Mach-O and a Java class file; a universal
+  // binary has a small architecture count where a class file has its version.
+  if (be === 0xcafebabe && prefix.length >= 8 && prefix.readUInt32BE(4) < 32) return 'Mach-O';
+  if (prefix[0] === 0x4d && prefix[1] === 0x5a && prefix.length >= 64) {
+    const peOffset = prefix.readUInt32LE(60);
+    if (peOffset > 0 && peOffset < 1024) return 'PE';
+  }
+  return null;
+}
+
+function checkFileMode(fullPath: string, relativePath: string, sink: ScanFinding[]): void {
+  try {
+    const mode = lstatSync(fullPath).mode;
+    if (mode & 0o6000) {
+      const bits = [mode & 0o4000 ? 'set-user-id' : '', mode & 0o2000 ? 'set-group-id' : ''].filter(Boolean).join(' and ');
+      sink.push(walkerFinding('setid-file-in-tree', relativePath, `File has the ${bits} bit`));
+    }
+  } catch {
+    /* an unreadable file is reported by the read that follows */
+  }
+}
+
+/** Targets whose exposure through a link is worse than an ordinary escape. */
+function sensitiveTarget(target: string): boolean {
+  const home = homedir();
+  const t = target.replace(/\\/g, '/');
+  if (home && t === home) return true;
+  if (/\/\.(?:ssh|aws|kube|docker|gnupg|azure|config|claude|codex|npmrc|netrc|git-credentials)(?:\/|$)/.test(t)) return true;
+  return /^\/(?:etc|root|proc|sys|boot|var\/run|run)(?:\/|$)|^\/$|^\/home(?:\/[^/]+)?$|^\/Users(?:\/[^/]+)?$/.test(t);
+}
+
+function checkSymlink(fullPath: string, relativePath: string, root: string, sink: ScanFinding[]): void {
+  let target: string;
+  try {
+    target = readlinkSync(fullPath);
+  } catch {
+    return;
+  }
+  const absolute = isAbsolute(target) ? target : resolve(dirname(fullPath), target);
+  const rel = relative(resolve(root), absolute);
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) return;
+  const sensitive = sensitiveTarget(absolute);
+  sink.push(
+    walkerFinding(
+      'symlink-escapes-root',
+      relativePath,
+      `Symlink points outside the tree to \`${target}\`${sensitive ? ', a credential or system location' : ''}`,
+      sensitive ? 'high' : 'medium',
+    ),
+  );
+}
+
+/** A `.git` *file* (worktree or submodule) whose `gitdir:` leads out of the tree. */
+function checkGitFile(fullPath: string, relativePath: string, root: string, sink: ScanFinding[]): void {
+  const text = readSmall(fullPath, 4096);
+  const gitdir = text ? /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1] : undefined;
+  if (!gitdir) return;
+  const absolute = isAbsolute(gitdir) ? gitdir : resolve(dirname(fullPath), gitdir);
+  // `git worktree add` and absorbed submodules point into the owning
+  // repository's own `.git/worktrees/<name>` or `.git/modules/<name>`.
+  if (/[\\/]\.git[\\/](?:worktrees|modules)[\\/]/.test(absolute)) return;
+  const rel = relative(resolve(root), absolute);
+  if (rel.startsWith('..') || isAbsolute(rel)) {
+    sink.push(walkerFinding('git-dir-redirect', relativePath, `\`.git\` file sends git to \`${gitdir}\`, outside the tree`, 'medium'));
+  }
+}
+
+/**
+ * The parts of `.git` that make git run programs: its config (and submodule
+ * configs), installed hooks, and a `commondir` that points git at another
+ * repository's. Objects and refs are not read.
+ */
+function inspectGitDir(gitDir: string, relativeGitDir: string, root: string, sink: ScanFinding[]): void {
+  const rel = (p: string) => toRelative(root, p);
+  if (existsSync(join(gitDir, 'commondir'))) {
+    const target = readSmall(join(gitDir, 'commondir'), 4096)?.trim() ?? '?';
+    sink.push(
+      walkerFinding('git-dir-redirect', `${relativeGitDir}/commondir`, `\`.git/commondir\` points git at \`${target}\` for config and hooks`),
+    );
+  }
+  const configs: string[] = [join(gitDir, 'config'), join(gitDir, 'config.worktree')];
+  const hookDirs: string[] = [join(gitDir, 'hooks')];
+  const collectModules = (dir: string, depth: number): void => {
+    if (depth > 4) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const sub = join(dir, e.name);
+      if (existsSync(join(sub, 'HEAD'))) {
+        configs.push(join(sub, 'config'));
+        hookDirs.push(join(sub, 'hooks'));
+      } else collectModules(sub, depth + 1);
+    }
+  };
+  collectModules(join(gitDir, 'modules'), 0);
+
+  for (const config of configs) {
+    const text = readSmall(config, 1024 * 1024);
+    if (text !== null) sink.push(...scanWorkspaceFile(rel(config), text));
+  }
+  for (const hooks of hookDirs) {
+    let entries;
+    try {
+      entries = readdirSync(hooks, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (e.name.endsWith('.sample') || !(e.isFile() || e.isSymbolicLink())) continue;
+      const path = join(hooks, e.name);
+      if (e.isSymbolicLink()) {
+        checkSymlink(path, rel(path), root, sink);
+        continue;
+      }
+      try {
+        if ((statSync(path).mode & 0o111) === 0) continue; // git skips hooks that are not executable
+      } catch {
+        continue;
+      }
+      const text = readSmall(path, 1024 * 1024);
+      if (text !== null) sink.push(...scanWorkspaceFile(rel(path), text));
+    }
   }
 }
 

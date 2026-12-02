@@ -92,7 +92,12 @@ manifests in `src/manifest-rules.ts`, GitHub Actions workflows in
 `src/workflow-rules.ts` (YAML-parsed; see the CLI README for the rule list),
 and whole-file deploy-path rules (compose mounts, upload-then-run deploy
 scripts, authorized_keys and sshd hygiene, the GitHub App callback IDOR) in
-`src/deploy-rules.ts`.
+`src/deploy-rules.ts`, and developer-workspace rules (git config programs and
+hooks, install/build hooks per ecosystem, devcontainer, editor and agent
+config, MCP servers, prompt injection, credential reads, exfiltration and
+persistence) in `src/workspace-rules.ts`, with the checks only a filesystem
+can make (symlinks out of the tree, set-id bits, redirected `.git`, native
+binaries) in `src/node/walk.ts`. See `attack-vectors/untrusted-dev-workspace.md`.
 
 `SECRET_RULES` is the pluggable credential table: a new token format is one
 entry (`id`, `name`, `pattern`, `severity`, `cwe`, `consequence`), with

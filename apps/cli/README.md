@@ -308,6 +308,76 @@ material. Env backups (`*.env.bak*`, `.env.old`, ...) are read for secrets and,
 when none match, reported by name as critical; `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`
 are reported by name. Excerpts are always masked.
 
+### Developer-workspace rules
+
+What in a checkout runs code, or leaks data, on the machine of whoever opens,
+builds or points a coding agent at it: git config programs and hooks, install
+and build hooks in every ecosystem, devcontainer host commands, editor and
+tool config, agent settings and MCP servers, and planted prompt injection.
+Full write-up, chain by chain: [`attack-vectors/untrusted-dev-workspace.md`](../../attack-vectors/untrusted-dev-workspace.md).
+
+Behaviour found in code is reported at full severity in files that run on
+their own (npm lifecycle scripts, `postinstall.*`, `setup.py`, `build.rs`,
+`extconf.rb`, `.gemspec`, git hooks, `.envrc`, Makefiles, `.pth`,
+`.devcontainer/` scripts) and capped at medium elsewhere. `threatcrush scan`
+also reads `.git/config`, submodule configs and executable `.git/hooks/*`
+(workspace rules only, never the credential rules, since CI checkouts keep a
+token there), `.vscode/{tasks,settings,mcp}.json`, and extensionless files
+such as `.envrc`, `.npmrc`, `.gitmodules`, `Gemfile` and `Makefile`.
+
+| Rule | Severity | Flags |
+|---|---|---|
+| `devenv-host-credential-read` | high | Reading `~/.ssh/id_*`, `~/.aws/credentials`, gcloud/azure/kube/docker config, `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.git-credentials`. Key use (`ssh -i`, `IdentityFile`) and public keys are not flagged. |
+| `devenv-browser-keychain-read` | high | Browser `Login Data`/`Cookies`/`logins.json`/`key4.db`, `security find-*-password`/`dump-keychain`, `login.keychain`, `CryptUnprotectData`, `pass`/Bitwarden/KeePass stores. |
+| `devenv-agent-history-read` | high | `~/.claude/projects`, `~/.codex/sessions`, other agent transcripts. |
+| `devenv-exfil-endpoint` | high | Request bins, OAST hosts, ngrok/cloudflared tunnels, paste/transfer sites, Discord/Telegram bot webhooks. |
+| `devenv-dns-exfil` | high | `nslookup`/`dig`/`host` of a name built with `$(...)`; `dns.resolve` of a template; `gethostbyname` of a formatted string. |
+| `devenv-metadata-probe` | high | Install/build hooks reaching `169.254.169.254`, GCE/Azure metadata, or the Docker API. |
+| `devenv-agent-config-write` | high | Writing `~/.claude/settings.json`, skills, commands, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `claude_desktop_config.json`, ... |
+| `devenv-persistence-write` | high | Writing shell rc files, user systemd units, autostart, LaunchAgents, `\| crontab -`; system cron/systemd/profile.d only from install hooks. |
+| `devenv-worm-propagation` | critical | Install-time `npm publish`, GitHub repo creation, workflow injection or `trufflehog`, in a file that reads an npm/GitHub token. |
+| `github-credential-minting` | high | Adding SSH/GPG keys, deploy keys, webhooks or self-hosted runners via the GitHub API or `gh`. |
+| `git-config-exec-directive` | high | `core.fsmonitor` command, `core.sshCommand`/`askPass`, non-trivial `pager`/`editor`, `filter.*`, `diff.*.textconv`, `merge.*.driver`, unknown `credential.helper`, `gpg.program`, `submodule.*.update = !`; medium for `core.hooksPath`, `!` aliases, `include.path`. |
+| `git-hook-installed` | high / low | Executable non-sample `.git/hooks/*`: high when it downloads, decodes or touches credentials, low otherwise. |
+| `git-hooks-in-tree` | high | `.husky/`, `.githooks/`, lefthook and pre-commit commands that download, decode or touch credentials. |
+| `gitmodules-unsafe` | high | `ext::`/`fd::`/`file:` or `-`-leading URLs, `update = !cmd`, names or paths with `..` / `.git`. |
+| `devcontainer-initialize-command` | high | `initializeCommand` (runs on the host). |
+| `devcontainer-host-access` | high | Mounts of `/`, home, `.ssh`, cloud config, `SSH_AUTH_SOCK` or the Docker socket; `--privileged`, `--pid/--network=host`. |
+| `devcontainer-local-env` | medium | `${localEnv:...}`. |
+| `devcontainer-lifecycle-remote-exec` | medium | `onCreate`/`postCreate`/... commands that pipe a download to a shell. |
+| `devcontainer-untrusted-image` | low | Image not pinned by digest and not a devcontainers base; third-party features. |
+| `python-pth-exec` | high | A `.pth` line starting with `import` (medium when it does nothing obviously risky). |
+| `python-setup-install-exec` | high | `setup.py` network fetch, `os.system`, `shell=True`, `exec`/`eval`, `b64decode`. |
+| `ruby-install-hook-exec` | high | `extconf.rb` / `.gemspec` with `Net::HTTP`, `open-uri`, `eval`, `IO.popen`, shelling to curl/wget/sh. |
+| `gemfile-unpinned-git-source` | low | `gem ..., git:` / `github:` with no `ref:`/`tag:`/`revision:`. |
+| `rust-build-script-exec` | high | `build.rs` / proc macros running curl/sh, opening sockets, using reqwest/ureq, or reading `$HOME`. |
+| `go-generate-remote-exec` | medium | `//go:generate` with curl/wget, `sh -c`, or `go run pkg@version`. |
+| `go-cgo-unsafe-flag` | high | `#cgo` `-fplugin`, `-B`, `--plugin`, `-specs=`, `-wrapper`, `-Xclang -load`. |
+| `go-init-side-effect` | medium | `func init()` running `exec.Command`, `http.Get`, `net.Dial`. |
+| `build-file-pipe-to-shell` | medium | `curl \| sh` in a Makefile, `*.mk`, justfile or Taskfile. |
+| `pip-extra-index-url` | medium | `--extra-index-url` in requirements files or `pip.conf`. |
+| `npm-dependency-unpinned` | medium | `"latest"`, `"*"`, git deps without a full commit SHA, tarball URLs. |
+| `prompt-injection-hidden-unicode` | high | Unicode tag characters, bidi overrides (outside a detector's character class), zero-width runs (medium). Not softened in docs. |
+| `prompt-injection-agent-directive` | high / medium | "ignore previous instructions", "do not tell the user", or text addressed to an agent asking it to act on secrets or run a download; high when hidden in an HTML comment or invisible CSS. Not softened in docs. |
+| `agent-permissions-bypass` | medium | `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `bypassPermissions`, codex `danger-full-access` / `approval_policy = "never"`, `--yolo`, `Bash(*)` allow. |
+| `agent-project-hook-exec` | medium / high | Hooks in `.claude/settings*.json`, `.cursor/hooks.json`, codex `notify`; high when the command is risky. |
+| `mcp-config-untrusted-server` | medium | `npx -y pkg` / `uvx pkg` without a version, shell-download servers, `http://` remote servers, `enableAllProjectMcpServers`. |
+| `agent-config-inline-secret` | high | Literal keys/tokens in MCP / agent config `env`, headers or URLs. |
+| `vscode-folder-open-task` | high | `"runOn": "folderOpen"`. |
+| `vscode-settings-exec-path` | medium | Interpreter/tool/server paths pointing into the workspace; terminal env/profile overrides. |
+| `direnv-envrc-exec` | high | `.envrc` that downloads, decodes or `eval`s command output. |
+| `mise-config-exec` | medium / high | mise `[hooks]`, `_.source`, risky tasks. |
+| `registry-credential-file` | critical | Literal `_authToken`/`_auth`/`_password` in `.npmrc`, `npmAuthToken` in `.yarnrc.yml`, passwords in `.pypirc` / `.netrc`. |
+| `devenv-cryptominer` | high / medium | `stratum+tcp://` pool URLs; miner names, pools and flags. |
+| `ssh-config-agent-forwarding` | high / medium | `ForwardAgent yes` (high under `Host *`). |
+| `ssh-config-remote-forward` | high / medium | `RemoteForward` (high under `Host *`). |
+| `sql-copy-program` | high | PostgreSQL `COPY ... TO/FROM PROGRAM '<cmd>'`. |
+| `proxy-url-credentials` | high | `HTTPS_PROXY=http://user:pass@...` and similar. |
+| `symlink-escapes-root` | high / medium | A symlink in the tree pointing outside it (high for home, `.ssh`, `/etc`, `/root`, ...). |
+| `setid-file-in-tree` | high | A file with the set-user-id or set-group-id bit. |
+| `git-dir-redirect` | high / medium | `.git/commondir`, a `.git` file whose `gitdir:` leaves the tree (worktrees and absorbed submodules excepted), a bare repository embedded in the tree. |
+| `committed-native-executable` | medium | ELF / Mach-O / PE files and `.exe`/`.dll`/`.so`/`.dylib`. |
+
 ### Incident response: `threatcrush respond`
 
 Containment for a box, or a fleet, after stolen SSH keys or a stolen password.
