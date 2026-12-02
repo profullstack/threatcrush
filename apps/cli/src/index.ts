@@ -57,6 +57,15 @@ import { integrityCommand } from "./commands/integrity.js";
 import { edrCommand } from "./commands/edr.js";
 import { blockCommand, unblockCommand, blocklistCommand, allowlistCommand } from "./commands/firewall.js";
 import {
+  firewallCheckCommand,
+  firewallEventsCommand,
+  firewallPoliciesCommand,
+  firewallPolicyAddCommand,
+  firewallPolicyRemoveCommand,
+  firewallPolicyUpdateCommand,
+  firewallProxyCommand,
+} from "./commands/agent-firewall.js";
+import {
   abuseHistoryCommand,
   abusePendingCommand,
   abuseRetractCommand,
@@ -957,6 +966,67 @@ webhooks.command("deliveries [id]").description("Recent deliveries, for one endp
 
 webhooks.command("retry <deliveryId>").description("Send one delivery again")
   .action(async (id: string) => { await webhooksRetryCommand(id); });
+
+// ─── Agent firewall (AI agent tool calls and results; not the host firewall above) ───
+
+const agentFirewall = program
+  .command("firewall")
+  .description("Agent firewall: check AI agent tool calls/results for secrets, PII, prompt injection and destructive actions; wrap any MCP server");
+
+agentFirewall.command("check [file]")
+  .description("Check one tool call or result. JSON {direction, tool, payload, context} from a file or stdin, or use --tool. Exit 2 on block.")
+  .option("--tool <name>", "tool name, e.g. github.create_issue")
+  .option("--direction <dir>", "call (arguments) or result", "call")
+  .option("--payload <json>", "the arguments or result (JSON or text)")
+  .option("--owner <id>", "context.owner: who the agent acts for")
+  .option("--session <id>", "context.session")
+  .option("--local", "run the engine on this machine instead of threatcrush.com")
+  .option("--policies <file>", "with --local: a JSON array of policies")
+  .option("--json", "emit JSON")
+  .action(async (file: string | undefined, opts) => { await firewallCheckCommand(file, opts); });
+
+const fwPolicies = agentFirewall.command("policies")
+  .description("Your org's agent firewall policies")
+  .option("--json", "emit JSON (includes the built-in rules)")
+  .action(async (opts) => { await firewallPoliciesCommand(opts); });
+
+fwPolicies.command("list").description("List policies").option("--json", "emit JSON")
+  .action(async (opts) => { await firewallPoliciesCommand(opts); });
+
+fwPolicies.command("add <text>")
+  .description('Add a policy: plain English (default), --kind pattern for a regex, --kind builtin to override a built-in rule')
+  .option("--kind <kind>", "natural | pattern | builtin", "natural")
+  .option("--name <name>", "a short name")
+  .option("--action <action>", "block | redact | flag | off (builtin only)")
+  .option("--direction <dir>", "call | result (default both)")
+  .option("--tools <globs>", "comma list of tool globs, e.g. gmail.*,github.delete_*")
+  .option("--owner <id>", "only for this context.owner")
+  .option("--on-error <mode>", "natural: allow | flag | block when the judge cannot answer")
+  .option("--json", "emit JSON")
+  .action(async (text: string, opts) => { await firewallPolicyAddCommand(text, opts); });
+
+fwPolicies.command("enable <id>").description("Switch a policy on").action(async (id: string) => { await firewallPolicyUpdateCommand(id, { enabled: true }); });
+fwPolicies.command("disable <id>").description("Switch a policy off").action(async (id: string) => { await firewallPolicyUpdateCommand(id, { enabled: false }); });
+fwPolicies.command("rm <id>").alias("remove").description("Remove a policy").action(async (id: string) => { await firewallPolicyRemoveCommand(id); });
+
+agentFirewall.command("events")
+  .description("The audit log: every check, newest first")
+  .option("--verdict <list>", "allow, flag, redact, block (comma list)")
+  .option("--tool <name>").option("--owner <id>").option("--session <id>")
+  .option("--limit <n>", "how many (max 500)")
+  .option("--json", "emit JSON")
+  .action(async (opts) => { await firewallEventsCommand(opts); });
+
+agentFirewall.command("proxy [command...]")
+  .description("Wrap an MCP server: threatcrush firewall proxy -- <server command>  (stdio), or --http <port> --upstream <url>")
+  .option("--http <port>", "serve Streamable HTTP on 127.0.0.1:<port> instead of stdio")
+  .option("--upstream <url>", "with --http: the MCP server URL to forward to")
+  .option("--local", "check on this machine instead of threatcrush.com")
+  .option("--policies <file>", "with --local: a JSON array of policies")
+  .option("--session <id>", "session id for the event log (default: one per run)")
+  .option("--fail-open", "let traffic through when the firewall cannot be reached (default: block)")
+  .option("--quiet", "no stderr line per flagged/blocked message")
+  .action(async (command: string[], opts) => { await firewallProxyCommand(command ?? [], opts); });
 
 program
   .command("status")

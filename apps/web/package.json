@@ -25,6 +25,7 @@
     "@profullstack/x402-gateway": "^0.20.0",
     "@sentry/node": "^11.9.0",
     "@supabase/supabase-js": "^2.118.0",
+    "@threatcrush/agent-firewall": "workspace:*",
     "@threatcrush/attack-map": "workspace:*",
     "@threatcrush/event-detail": "workspace:*",
     "@threatcrush/av": "workspace:*",

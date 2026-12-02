@@ -44,11 +44,11 @@ import { countDeliveriesSince, supabaseStore, type SupabaseLike } from "./supaba
 export const WEBHOOK_SOURCE = "https://threatcrush.com";
 
 /** What ThreatCrush emits: the alert kinds an alert destination receives. */
-export const WEBHOOK_EVENT_TYPES = ["detection.created", "findings.raised", "reputation.changed"] as const;
+export const WEBHOOK_EVENT_TYPES = ["detection.created", "findings.raised", "reputation.changed", "firewall.blocked"] as const;
 export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
 
 /** The alert kinds a migrated or newly added webhook destination subscribes to. */
-export const ALERT_DESTINATION_EVENTS: string[] = [...WEBHOOK_EVENT_TYPES];
+export const ALERT_DESTINATION_EVENTS: string[] = ["detection.created", "findings.raised", "reputation.changed"];
 
 /** For endpoints no alert rule governs: the default rate_limit_per_hour of a rule. */
 export const UNROUTED_LIMIT_PER_HOUR = 60;

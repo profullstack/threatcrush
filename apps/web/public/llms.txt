@@ -11,6 +11,9 @@
 - Vulnerability and attack-surface scanning across owned properties
 - Module marketplace for community-published security checks
 - SIEM/EDR/SOC-friendly: open standards, webhook-driven, no vendor lock-in
+- Agent firewall: checks every AI agent tool call and result for secrets, PII,
+  prompt injection and destructive actions against plain-English policies
+  (POST /api/v1/firewall/check, MCP firewall_* tools, `threatcrush firewall proxy`)
 
 ## Key Pages
 - [Home](https://threatcrush.com/)

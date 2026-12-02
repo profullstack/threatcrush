@@ -156,7 +156,7 @@ export default function OrgDetailContent({ slug }: { slug: string }) {
         </div>
 
         {/* Quick Navigation */}
-        <div className="grid grid-cols-2 gap-3 mb-8 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 mb-8 sm:grid-cols-3 lg:grid-cols-4">
           <Link href={`/org/${org.slug}/incidents`}
             className="rounded-lg bg-zinc-900 border border-zinc-800 p-4 hover:border-red-500/30 transition-colors group">
             <p className="text-sm text-zinc-500 group-hover:text-red-400">Raised to humans</p>
@@ -176,6 +176,11 @@ export default function OrgDetailContent({ slug }: { slug: string }) {
             className="rounded-lg bg-zinc-900 border border-zinc-800 p-4 hover:border-yellow-500/30 transition-colors group">
             <p className="text-sm text-zinc-500 group-hover:text-yellow-400">Scans + hardening</p>
             <p className="text-lg font-bold text-white mt-1">Findings</p>
+          </Link>
+          <Link href={`/org/${org.slug}/firewall`}
+            className="rounded-lg bg-zinc-900 border border-zinc-800 p-4 hover:border-red-500/30 transition-colors group">
+            <p className="text-sm text-zinc-500 group-hover:text-red-400">AI agents</p>
+            <p className="text-lg font-bold text-white mt-1">Agent Firewall</p>
           </Link>
           <Link href={`/org/${org.slug}/known-ips`}
             className="rounded-lg bg-zinc-900 border border-zinc-800 p-4 hover:border-green-500/30 transition-colors group">

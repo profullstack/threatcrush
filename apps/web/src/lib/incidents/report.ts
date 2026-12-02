@@ -8,7 +8,7 @@ import { findSecret } from "./secret-guard";
 
 export const SEVERITIES = ["info", "low", "medium", "high", "critical"] as const;
 export type Severity = (typeof SEVERITIES)[number];
-export const SOURCES = ["investigate", "watchdog", "daemon", "manual"] as const;
+export const SOURCES = ["investigate", "watchdog", "daemon", "manual", "firewall"] as const;
 export type IncidentSource = (typeof SOURCES)[number];
 export const STATUSES = ["open", "acknowledged", "resolved"] as const;
 export type IncidentStatus = (typeof STATUSES)[number];

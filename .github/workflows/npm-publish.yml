@@ -164,3 +164,66 @@ jobs:
           echo "- **Version**: $VERSION" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Already published**: $ALREADY_PUBLISHED" >> "$GITHUB_STEP_SUMMARY"
           echo "- **Dry Run**: $DRY_RUN" >> "$GITHUB_STEP_SUMMARY"
+
+  # The agent firewall engine, published from its tsup build (dist/, with the
+  # unpublished @threatcrush/scan rules bundled in). The workspace manifest
+  # points at src/ for the web app and CLI, so the publish step rewrites the
+  # entry points to dist/ first. If the @threatcrush npm scope is not set up
+  # (E404 "Scope not found"), it publishes as @profullstack/agent-firewall
+  # instead, so the engine is installable either way.
+  publish-agent-firewall:
+    runs-on: ubuntu-latest
+    name: Publish agent firewall to npm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test and build
+        run: pnpm --filter @threatcrush/agent-firewall test && pnpm --filter @threatcrush/agent-firewall build
+
+      - name: Point the manifest at dist/
+        working-directory: packages/agent-firewall
+        run: node scripts/prepare-publish.mjs
+
+      - name: Publish
+        if: ${{ !github.event.inputs.dry_run }}
+        working-directory: packages/agent-firewall
+        run: |
+          set +e
+          VERSION=$(node -p "require('./package.json').version")
+          publish_as() {
+            node -e "const f='package.json',p=require('./'+f);p.name=process.argv[1];require('fs').writeFileSync(f,JSON.stringify(p,null,2))" "$1"
+            if npm view "$1@$VERSION" version >/dev/null 2>&1; then echo "$1@$VERSION already published"; return 0; fi
+            npm publish --access public 2>&1
+          }
+          out=$(publish_as @threatcrush/agent-firewall); code=$?
+          echo "$out"
+          if [ $code -ne 0 ] && echo "$out" | grep -qiE 'Scope not found|E404'; then
+            echo "::warning::@threatcrush scope not on npm; publishing as @profullstack/agent-firewall"
+            out=$(publish_as @profullstack/agent-firewall); code=$?
+            echo "$out"
+          fi
+          exit $code
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Dry run
+        if: ${{ github.event.inputs.dry_run }}
+        working-directory: packages/agent-firewall
+        run: npm publish --access public --dry-run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -16,6 +16,10 @@ import { syncPsaIncident } from "@/lib/psa/halo";
 import { WebhookError } from "@profullstack/webhooks";
 import { getHooks } from "@/lib/webhooks/hub";
 import { webhookOrgFor } from "@/lib/webhooks/owner";
+import { BUILTIN_RULES } from "@threatcrush/agent-firewall";
+import { FirewallAuthError, firewallOrgFor } from "@/lib/firewall/auth";
+import { createPolicy, deletePolicy, FirewallError, listEvents, listPolicies, updatePolicy } from "@/lib/firewall/store";
+import { runFirewallCheck } from "@/lib/firewall/service";
 import {
   createInvite,
   inviteOverview,
@@ -205,6 +209,92 @@ const TOOLS = [
     },
   },
   {
+    name: "firewall_check",
+    description:
+      "Agent firewall: inspect one AI agent tool call (direction \"call\", payload = its arguments) or tool result (direction \"result\", payload = what the tool returned) against built-in checks (secrets, PII with Luhn/IBAN checks, prompt-injection markers, destructive commands, mass email) and your org's policies (plain English, regex, overrides). Returns verdict allow|flag|redact|block, reasons, rule_ids, and the redacted payload when the verdict is redact. Logged; a block raises an incident and fires firewall.blocked webhooks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        org_id: { type: "string" },
+        direction: { type: "string", enum: ["call", "result"] },
+        tool: { type: "string", description: "Tool name, e.g. github.create_issue" },
+        payload: { description: "Tool arguments or tool result (any JSON)" },
+        context: {
+          type: "object",
+          properties: { owner: { type: "string" }, session: { type: "string" }, source: { type: "string" }, agent: { type: "string" } },
+        },
+      },
+      required: ["direction", "tool", "payload"],
+    },
+  },
+  {
+    name: "firewall_events",
+    description: "The agent firewall audit log, newest first: every check with its verdict, reasons, rule ids, latency and model usage (never payload values). Filter by verdict (comma list), tool, owner, session, since.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        org_id: { type: "string" },
+        verdict: { type: "string", description: "allow, flag, redact, block (comma list)" },
+        tool: { type: "string" },
+        owner: { type: "string" },
+        session: { type: "string" },
+        since: { type: "string" },
+        limit: { type: "number" },
+      },
+    },
+  },
+  {
+    name: "firewall_policies_list",
+    description: "Your org's agent firewall policies, plus the built-in rules (ids, categories, default actions) a builtin policy can switch off or re-action.",
+    inputSchema: { type: "object", properties: { org_id: { type: "string" } } },
+  },
+  {
+    name: "firewall_policies_create",
+    description:
+      "Add an agent firewall policy. kind natural: plain English (\"never send email outside @acme.com\"), judged by a model only when the deterministic checks pass. kind pattern: a regex matched against every string. kind builtin: text is a built-in rule id or category:secret|pii|injection|destructive, action off|flag|redact|block. Optional: direction call|result, tools (globs like github.*), owner (scope to one end user), on_error allow|flag|block. Needs write.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        org_id: { type: "string" },
+        kind: { type: "string", enum: ["natural", "pattern", "builtin"] },
+        text: { type: "string" },
+        name: { type: "string" },
+        action: { type: "string", enum: ["flag", "redact", "block", "off"] },
+        direction: { type: "string", enum: ["call", "result"] },
+        tools: { type: "array", items: { type: "string" } },
+        owner: { type: "string" },
+        on_error: { type: "string", enum: ["allow", "flag", "block"] },
+        enabled: { type: "boolean" },
+      },
+      required: ["kind", "text"],
+    },
+  },
+  {
+    name: "firewall_policies_update",
+    description: "Change an agent firewall policy (any field of firewall_policies_create), or switch it on/off with enabled. Needs write.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        org_id: { type: "string" },
+        id: { type: "string" },
+        text: { type: "string" },
+        name: { type: "string" },
+        action: { type: "string", enum: ["flag", "redact", "block", "off"] },
+        direction: { type: ["string", "null"], enum: ["call", "result", null] },
+        tools: { type: "array", items: { type: "string" } },
+        owner: { type: ["string", "null"] },
+        on_error: { type: "string", enum: ["allow", "flag", "block"] },
+        enabled: { type: "boolean" },
+      },
+      required: ["id"],
+    },
+  },
+  {
+    name: "firewall_policies_delete",
+    description: "Remove an agent firewall policy. Needs write.",
+    inputSchema: { type: "object", properties: { org_id: { type: "string" }, id: { type: "string" } }, required: ["id"] },
+  },
+  {
     name: "webhooks_list",
     description:
       "Your org's webhook endpoints (signed Standard Webhooks deliveries, retried for about three days) and the events ThreatCrush emits: detection.created, findings.raised, reputation.changed. Endpoints behind a Webhook alert destination follow your alert rules; the others get every event they subscribe to. Org owner/admin session token or an admin tc_agent_ key.",
@@ -290,6 +380,12 @@ const ANNOTATIONS: Record<string, Hints> = {
   incidents_get: read("Get an incident"),
   incidents_update: write("Update an incident", false, true),
   incidents_raise: write("Raise an incident (pages the team)", false, false, true),
+  firewall_check: read("Check an agent tool call or result"),
+  firewall_events: read("List agent firewall events"),
+  firewall_policies_list: read("List agent firewall policies"),
+  firewall_policies_create: write("Add an agent firewall policy", false, false),
+  firewall_policies_update: write("Change an agent firewall policy", false, true),
+  firewall_policies_delete: write("Delete an agent firewall policy", true, true),
   webhooks_list: read("List webhook endpoints"),
   webhooks_create: write("Add a webhook endpoint", false, false, true),
   webhooks_update: write("Change a webhook endpoint", false, true, true),
@@ -360,6 +456,29 @@ async function callWebhookTool(req: NextRequest, name: string, args: Record<stri
   } catch (err) {
     if (err instanceof WebhookError) return text(err.message, true);
     console.error("[mcp] webhook tool failed", (err as Error).message);
+    return text("That did not work. Try again.", true);
+  }
+}
+
+const FIREWALL_TOOLS = new Set(["firewall_check", "firewall_events", "firewall_policies_list", "firewall_policies_create", "firewall_policies_update", "firewall_policies_delete"]);
+
+async function callFirewallTool(req: NextRequest, name: string, args: Record<string, unknown>) {
+  const p = await principalOf(req);
+  if (!p) return text("Sign in first: connect with OAuth, or pass a tc_agent_ key as the Bearer token.", true);
+  const admin = getSupabaseAdmin();
+  const { org_id, id, ...rest } = args;
+  const writes = name === "firewall_policies_create" || name === "firewall_policies_update" || name === "firewall_policies_delete";
+  try {
+    const caller = await firewallOrgFor(admin, p, typeof org_id === "string" ? org_id : null, writes ? "write" : "read");
+    if (name === "firewall_check") return text(await runFirewallCheck(admin, caller, rest, (task) => after(task)));
+    if (name === "firewall_events") return text(await listEvents(admin, caller.orgId, rest));
+    if (name === "firewall_policies_list") return text({ policies: await listPolicies(admin, caller.orgId), builtin_rules: BUILTIN_RULES });
+    if (name === "firewall_policies_create") return text({ policy: await createPolicy(admin, caller.orgId, p.kind === "user" ? p.userId : null, rest) });
+    if (name === "firewall_policies_update") return text({ policy: await updatePolicy(admin, caller.orgId, String(id ?? ""), rest) });
+    return text(await deletePolicy(admin, caller.orgId, String(id ?? "")));
+  } catch (err) {
+    if (err instanceof FirewallAuthError || err instanceof FirewallError) return text(err.message, true);
+    console.error("[mcp] firewall tool failed", (err as Error).message);
     return text("That did not work. Try again.", true);
   }
 }
@@ -490,7 +609,7 @@ async function handle(req: NextRequest, msg: Rpc) {
         capabilities: { tools: {} },
         serverInfo: { name: "threatcrush", title: "ThreatCrush", version: webPackage.version, websiteUrl: "https://threatcrush.com" },
         instructions:
-          "ThreatCrush security tools for your organization. CrushAV file-hash reputation with no key (av_hash_lookup), IP and domain reputation from the ThreatCrush community threat database (reputation_lookup, reputation_bulk), your org's tracked scan/pentest/ai-scan findings (findings_list, findings_get, findings_triage), incidents raised to your team with host/time filtering, linked event and block context, saved AI triage and fix tracking (incidents_list, incidents_get, incidents_update, incidents_raise), and your org's webhook endpoints (webhooks_list, webhooks_create, webhooks_update, webhooks_delete, webhooks_test, webhooks_rotate_secret, webhooks_deliveries). Everything except av_hash_lookup needs a ThreatCrush credential: connect with OAuth (sign in to threatcrush.com when asked) or send a tc_agent_ key as the Bearer token; keyless public lookups are at nichedb.dev/mcp. Read tools are safe to call freely; findings_triage, incidents_update, incidents_raise (pages humans by SMS and email) and the webhook write tools change shared state, so confirm with the user first.",
+          "ThreatCrush security tools for your organization. CrushAV file-hash reputation with no key (av_hash_lookup), IP and domain reputation from the ThreatCrush community threat database (reputation_lookup, reputation_bulk), your org's tracked scan/pentest/ai-scan findings (findings_list, findings_get, findings_triage), incidents raised to your team with host/time filtering, linked event and block context, saved AI triage and fix tracking (incidents_list, incidents_get, incidents_update, incidents_raise), the agent firewall that inspects AI agent tool calls and results for secrets, PII, prompt injection and destructive actions against your policies (firewall_check, firewall_events, firewall_policies_list, firewall_policies_create, firewall_policies_update, firewall_policies_delete), and your org's webhook endpoints (webhooks_list, webhooks_create, webhooks_update, webhooks_delete, webhooks_test, webhooks_rotate_secret, webhooks_deliveries). Everything except av_hash_lookup needs a ThreatCrush credential: connect with OAuth (sign in to threatcrush.com when asked) or send a tc_agent_ key as the Bearer token; keyless public lookups are at nichedb.dev/mcp. Read tools are safe to call freely; findings_triage, incidents_update, incidents_raise (pages humans by SMS and email), the firewall policy write tools and the webhook write tools change shared state, so confirm with the user first.",
       });
     case "notifications/initialized":
       return null;
@@ -516,6 +635,9 @@ async function handle(req: NextRequest, msg: Rpc) {
       }
       if (INCIDENT_TOOLS.has(toolName)) {
         return ok(id, await callIncidentTool(req, toolName, (msg.params?.arguments as Record<string, unknown>) ?? {}));
+      }
+      if (FIREWALL_TOOLS.has(toolName)) {
+        return ok(id, await callFirewallTool(req, toolName, (msg.params?.arguments as Record<string, unknown>) ?? {}));
       }
       if (WEBHOOK_TOOLS.has(toolName)) {
         return ok(id, await callWebhookTool(req, toolName, (msg.params?.arguments as Record<string, unknown>) ?? {}));
