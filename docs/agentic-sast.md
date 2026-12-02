@@ -64,7 +64,7 @@ A bare name is a c0mpute model.
 
 With no `--models`, one lane runs on `@profullstack/ai-providers`. c0mpute
 goes first. If it fails or takes longer than `--c0mpute-timeout` (default
-60 s, stall timer half that), the call falls back to OpenAI or Anthropic,
+30 s, stall timer half that, at least 15 s), the call falls back to OpenAI or Anthropic,
 alternating per call. Only providers whose key is in the environment
 (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) are ever used. `C0MPUTE_API_KEY`
 lifts the free tier's 10-calls-a-day limit, which a real scan needs.

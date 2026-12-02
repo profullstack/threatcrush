@@ -162,6 +162,7 @@ export function variantPattern(sink: string): RegExp | null {
 export async function runAgenticScan(root: string, opts: AgenticOptions): Promise<AgenticReport> {
   if (opts.lanes.length === 0) throw new Error('agentic scan needs at least one model lane');
   const now = opts.now ?? Date.now;
+  const started = now();
   const totalBudget = opts.budget?.tokens ?? DEFAULT_BUDGET;
   const budget = new TokenBudget(totalBudget, {
     discovery: opts.budget?.discoveryShare ?? 0.6,
@@ -582,6 +583,7 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
     answered: [...answered].map(([k, n]) => `${k} x${n}`),
     budget: { tokens: totalBudget, used: budget.used },
     errors,
+    elapsedMs: now() - started,
   };
 }
 
