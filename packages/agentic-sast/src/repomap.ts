@@ -157,6 +157,21 @@ function langFor(file: string): string {
   return l === 'other' ? ext.slice(1) || 'other' : l;
 }
 
+const VENDOR_DIR = /(?:^|\/)(?:vendor|vendors|third[_-]?party|external|bower_components|jspm_packages|wwwroot\/lib|static\/(?:jquery|bootstrap|js\/lib|js\/vendor|lib|libs|plugins)|assets\/(?:vendor|lib|libs|plugins)|public\/(?:vendor|lib|libs))\//i;
+const VENDOR_NAME = /^(?:jquery|bootstrap|angular|react(?:-dom)?|vue|lodash|underscore|backbone|moment|d3|chart|highlight|popper|codemirror|ace|graphiql|swagger-ui|prism|socket\.io|axios|handlebars|mustache|knockout|ember|require|modernizr|polyfill|tinymce|ckeditor|marked|showdown|dompurify|sweetalert2?|select2|datatables|fontawesome|leaflet|three|pdf|zepto|mootools|prototype|dojo|ext-all)(?:[.-][\w.-]*)?\.(?:js|mjs|css)$/i;
+
+function lines_head(text: string): string {
+  return text.slice(0, 300);
+}
+
+/** A third-party library copied into the repository, not the application's own code. */
+export function isVendored(path: string, head = ''): boolean {
+  if (VENDOR_DIR.test(path)) return true;
+  if (VENDOR_NAME.test(path.split('/').pop() ?? '')) return true;
+  // Library banners: `/*! jQuery v3.6.0 | (c) OpenJS Foundation */`, `/** @license React`.
+  return /^\s*\/\*[!*]\s*(?:@license\b|[\w.-]+\s+v?\d+\.\d+)/.test(head);
+}
+
 /** Turn an import specifier into a repo-relative path if it is a local file. */
 export function resolveImport(fromFile: string, spec: string, known: Set<string>): string | null {
   const dir = posix.dirname(fromFile);
@@ -218,7 +233,9 @@ export function buildThreatModel(root: string, opts: MapOptions = {}): ThreatMod
       loc: lines.length,
       bytes: text.length,
       isTest: isTestPath(path),
-      isDoc: isDocPath(path),
+      // Third-party libraries copied into the tree (jquery.js, bootstrap.bundle.js)
+      // are full of innerHTML/eval and would otherwise eat the whole budget.
+      isDoc: isDocPath(path) || isVendored(path, lines_head(text)),
       entryLines: [],
       sourceLines: [],
       sinkLines: [],

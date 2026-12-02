@@ -9,6 +9,7 @@ import {
   buildChunks,
   buildLanes,
   buildThreatModel,
+  isVendored,
   enforceCitation,
   maskLine,
   parseDiscovery,
@@ -139,6 +140,16 @@ describe('threat model', () => {
     expect(chunks.length).toBeGreaterThan(1);
     for (const c of chunks) expect(c.tokens).toBeLessThanOrEqual(600 + 200);
     expect(['app.py', 'server.js']).toContain(chunks[0].parts[0].file);
+  });
+});
+
+describe('vendored code', () => {
+  it('ranks third-party libraries copied into the tree like docs, not app code', () => {
+    expect(isVendored('static/jquery/jquery.js')).toBe(true);
+    expect(isVendored('static/bootstrap/js/bootstrap.bundle.js')).toBe(true);
+    expect(isVendored('web/js/app.js', '/*! jQuery v3.6.0 | (c) OpenJS Foundation */')).toBe(true);
+    expect(isVendored('app/static/js/main.js', 'const x = 1;')).toBe(false);
+    expect(isVendored('core/views.py')).toBe(false);
   });
 });
 

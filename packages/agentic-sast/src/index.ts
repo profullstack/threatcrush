@@ -4,7 +4,7 @@
  * budget. Clean-room implementation; see docs/clean-room.md.
  */
 export { runAgenticScan, TokenBudget, DEFAULT_BUDGET, mergeCandidates, triage, dedupeFindings, variantPattern } from './engine';
-export { buildThreatModel, scoreFile, resolveImport, CODE_EXTENSIONS } from './repomap';
+export { buildThreatModel, scoreFile, resolveImport, isVendored, CODE_EXTENSIONS } from './repomap';
 export { buildChunks, estimateTokens, renderLines } from './chunk';
 export { enforceCitation, locate, parseDiscovery, parseVerify, matchFile, norm } from './prompts';
 export { normalizeCwe, cweFamily, cweInfo, isIntrinsic, CWE } from './cwe';
