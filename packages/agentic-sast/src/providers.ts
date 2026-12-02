@@ -23,6 +23,8 @@ export interface LaneOptions {
   /** Per-call c0mpute timeout. Default 60 s; the stall timer is half that. */
   c0mputeTimeoutMs?: number;
   env?: Record<string, string | undefined>;
+  /** c0mpute jobs in flight for the whole scan. Default 8 (the library default of 2 starves a scan). */
+  c0mputeConcurrency?: number;
   /** Test seam. */
   router?: AiRouter;
 }
@@ -116,7 +118,11 @@ export function buildLanes(opts: LaneOptions = {}): LaneSetup {
     createAiProviders({
       env,
       paidFallback: paid,
-      c0mpute: { timeoutMs, stallMs: Math.max(15_000, Math.floor(timeoutMs / 2)) },
+      c0mpute: {
+        timeoutMs,
+        stallMs: Math.max(15_000, Math.floor(timeoutMs / 2)),
+        concurrency: opts.c0mputeConcurrency ?? (Number(env.C0MPUTE_CONCURRENCY) || 8),
+      },
     });
   const names = new Set(router.providers.map((p) => p.name));
   const destinations: string[] = [];

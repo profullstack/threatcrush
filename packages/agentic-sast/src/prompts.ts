@@ -25,10 +25,13 @@ Answer with ONLY JSON:
 Keep descriptions short. Report each distinct vulnerability once.
 If there is nothing real, answer {"findings":[]}.`;
 
-export function discoveryUser(threatSummary: string, hypotheses: string, code: string): string {
+export function discoveryUser(threatSummary: string, hypotheses: string, code: string, already: readonly string[] = []): string {
   return [
     `Threat model: ${threatSummary}`,
     hypotheses ? `Attack hypotheses to check:\n${hypotheses}` : '',
+    already.length
+      ? `Already reported for this code (do NOT repeat these; look for OTHER vulnerabilities, including intrinsic ones such as hard-coded secrets, weak hashing, open redirects, XSS, missing authorization):\n${already.join('\n')}`
+      : '',
     '',
     'Code:',
     code,
@@ -196,8 +199,32 @@ export interface VerifyAnswer {
   reason: string;
 }
 
+/**
+ * Per-key extraction for answers that are almost JSON: single-quoted strings,
+ * a trailing comma, a missing brace. Small models do all three.
+ */
+export function looseFields(text: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const re = /["']([a-z_]{2,20})["']\s*:\s*("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|-?\d+(?:\.\d+)?|true|false|null)/g;
+  for (const m of text.matchAll(re)) {
+    if (m[1] in out) continue;
+    const raw = m[2];
+    if (raw.startsWith('"')) {
+      try {
+        out[m[1]] = JSON.parse(raw);
+      } catch {
+        out[m[1]] = raw.slice(1, -1);
+      }
+    } else if (raw.startsWith("'")) {
+      out[m[1]] = raw.slice(1, -1).replace(/\\(["'\\])/g, '$1');
+    } else out[m[1]] = raw === 'null' ? null : raw === 'true' ? true : raw === 'false' ? false : Number(raw);
+  }
+  return out;
+}
+
 export function parseVerify(text: string, fallbackCwe: string): VerifyAnswer {
-  const obj = (json(text) ?? {}) as Record<string, unknown>;
+  const strict = json(text);
+  const obj = (strict && !Array.isArray(strict) && 'verdict' in strict ? strict : looseFields(text)) as Record<string, unknown>;
   let verdict = str(obj.verdict, 40).toLowerCase();
   if (!verdict) {
     const t = text.toLowerCase();
@@ -230,6 +257,9 @@ const NO_SOURCE = /^(hardcoded|hard-coded|configuration|config|constant|n\/a|non
 
 /** Trim common wrappers a model puts around a quote: `line 12: `, trailing `...`. */
 function unwrapQuote(s: string): string {
+  // A model that ran two JSON fields together: `x(y)","source_code":"...`.
+  const glued = s.search(/\\?"\s*,\s*\\?"[a-z_]{3,20}\\?"\s*:/);
+  if (glued > 0) s = s.slice(0, glued);
   return s
     .replace(/^line\s*\d+\s*[:-]\s*/i, '')
     .replace(/(?:…|\.\.\.)+\s*$/, '')
@@ -261,6 +291,30 @@ export function locate(lines: readonly string[], quote: string, around: number, 
   return null;
 }
 
+/** Identifier-ish tokens of a quote, for the fuzzy fallback. */
+function tokens(s: string): string[] {
+  return [...s.matchAll(/[A-Za-z_$][\w$]{2,}/g)].map((m) => m[0]);
+}
+
+/**
+ * Fallback when the model paraphrased the sink a little (dropped a word of a
+ * string literal, reordered arguments): accept the nearest line that holds
+ * at least 75% of the quote's identifiers, including its first call.
+ */
+export function locateFuzzy(lines: readonly string[], quote: string, around: number, radius: number): number | null {
+  const want = tokens(unwrapQuote(quote));
+  if (want.length < 2) return null;
+  const firstCall = /([A-Za-z_$][\w$]*)\s*\(/.exec(quote)?.[1];
+  let best: number | null = null;
+  for (let n = Math.max(1, around - radius); n <= Math.min(lines.length, around + radius); n += 1) {
+    const have = new Set(tokens(lines[n - 1] ?? ''));
+    if (firstCall && !have.has(firstCall)) continue;
+    const hit = want.filter((t) => have.has(t)).length;
+    if (hit / want.length >= 0.75 && (best === null || Math.abs(n - around) < Math.abs(best - around))) best = n;
+  }
+  return best;
+}
+
 export interface Citation {
   ok: boolean;
   reason: string;
@@ -275,10 +329,20 @@ export interface Citation {
  * none), and give a path. Anything else is dropped, whatever the model's
  * confidence.
  */
-export function enforceCitation(lines: readonly string[], c: Candidate, a: VerifyAnswer): Citation {
+export function enforceCitation(
+  lines: readonly string[],
+  c: Candidate,
+  a: VerifyAnswer,
+  /** Files linked to this one by imports, where a cross-file source may live. */
+  neighbours: readonly (readonly string[])[] = [],
+): Citation {
   if (a.verdict !== 'confirmed') return { ok: false, reason: `rejected by verifier: ${a.reason}` };
   const at = a.sinkLine ?? c.line;
-  const sinkLine = locate(lines, a.sinkCode, at, 4) ?? locate(lines, a.sinkCode, c.line, 6);
+  const sinkLine =
+    locate(lines, a.sinkCode, at, 4) ??
+    locate(lines, a.sinkCode, c.line, 6) ??
+    locateFuzzy(lines, a.sinkCode, at, 3) ??
+    locateFuzzy(lines, a.sinkCode, c.line, 3);
   if (!sinkLine) {
     return { ok: false, reason: `sink not found in file near line ${at}: ${a.sinkCode.slice(0, 80) || '(none quoted)'}` };
   }
@@ -289,7 +353,11 @@ export function enforceCitation(lines: readonly string[], c: Candidate, a: Verif
     if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine };
     return { ok: false, reason: `${a.cwe} needs an attacker source; verifier gave "${src || 'none'}"` };
   }
-  const sourceLine = locate(lines, src, a.sourceLine ?? sinkLine, 400);
+  const sourceLine = locate(lines, src, a.sourceLine ?? sinkLine, 100_000);
+  if (!sourceLine && neighbours.some((other) => locate(other, src, 1, 100_000) !== null)) {
+    // Interprocedural: the request is read in a caller (e.g. the route) and passed in.
+    return { ok: true, reason: 'cited (source in an importing/imported file)', line: sinkLine };
+  }
   if (!sourceLine) {
     if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine };
     return { ok: false, reason: `source not found in file: ${src.slice(0, 80)}` };

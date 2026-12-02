@@ -19,10 +19,16 @@ function shannon(s: string): number {
   return h;
 }
 
+/**
+ * Key material is a run of token characters with digits in it. Code is not:
+ * `subprocess.check_output(` and `os.path.join(` have dots and parentheses and
+ * must reach the model intact, or the verifier cannot quote the sink.
+ */
 export function looksSecret(value: string): boolean {
   if (value.length < 16 || /\s/.test(value)) return false;
-  if (/^(\.{0,2}\/|https?:\/\/[^:@/]+(\/|$))/.test(value)) return false;
-  if (/^[a-z][a-z0-9]*([._-][a-z0-9]+)*$/.test(value)) return false;
+  if (!/^[A-Za-z0-9+/=_\-]+$/.test(value)) return false;
+  if (!/[0-9]/.test(value)) return false;
+  if (/^[a-z][a-z0-9]*([_-][a-z0-9]+)*$/.test(value) && !/[0-9]{4}/.test(value)) return false;
   const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((r) => r.test(value)).length;
   return classes >= 2 && shannon(value) >= 3.5;
 }

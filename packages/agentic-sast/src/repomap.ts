@@ -53,6 +53,7 @@ const ENTRY: RegExp[] = [
   /\bargparse\.ArgumentParser\b|\bprocess\.argv\b|\bsys\.argv\b|\bcommander\b/,
   /\$_(?:GET|POST|REQUEST|COOKIE|FILES)\b/,
   /@(?:strawberry|graphene|Query|Mutation)\b|\bresolve_\w+\s*\(/,
+  /@WebServlet\b|\bvoid\s+do(?:Get|Post|Put|Delete)\s*\(\s*HttpServletRequest\b|@(?:Controller|RestController)\b/,
 ];
 
 const SOURCES: RegExp[] = [
@@ -67,6 +68,8 @@ const SOURCES: RegExp[] = [
   /\b(?:Query|Body|Form|Header|Cookie|File)\s*\(/,
   /\bevent\[['"](?:body|queryStringParameters|pathParameters|headers)['"]\]/,
   /\bgetParameter\s*\(|@RequestParam\b|@PathVariable\b|@RequestBody\b/,
+  // Java servlet / Spring request reads.
+  /\b(?:getParameter(?:Values|Map|Names)?|getHeaders?|getHeaderNames|getCookies|getQueryString|getInputStream|getReader|getPathInfo|getRequestURI)\s*\(/,
 ];
 
 const SINKS: Signal[] = [
@@ -84,6 +87,16 @@ const SINKS: Signal[] = [
   { kind: 'crypto', re: /\b(?:md5|sha1|DES|RC4|ECB|random\.random|Math\.random|random\.randint)\b|hashlib\.(?:md5|sha1)\b|verify\s*=\s*False|jwt\.decode\s*\([^)]*(?:verify|algorithms\s*=\s*\[\s*['"]none)/i },
   { kind: 'secret', re: /\b(?:SECRET_KEY|API_KEY|PASSWORD|PASSWD|TOKEN|PRIVATE_KEY|secret|password)\s*[:=]\s*['"][^'"\s]{4,}['"]/ },
   { kind: 'authz', re: /\b(?:is_admin|isAdmin|role|user_id|userId|owner|@login_required|@permission_required|login_required|csrf_exempt|@csrf_exempt|AllowAny|permission_classes|DEBUG\s*=\s*True|debug\s*=\s*True|CORS|Access-Control-Allow-Origin)\b/ },
+  // Java: JDBC/Spring SQL, process, files, LDAP, XPath, servlet output, session trust boundary, cookies.
+  { kind: 'sql', re: /\.(?:executeQuery|executeUpdate|executeLargeUpdate|addBatch|prepareCall|queryForObject|queryForList|queryForMap|queryForRowSet|batchUpdate|createNativeQuery|createQuery)\s*\(|\bprepareStatement\s*\(\s*\w+\s*[,)]/ },
+  { kind: 'command', re: /\bnew\s+ProcessBuilder\s*\(|\.exec\s*\(\s*(?:cmd|args|command)/ },
+  { kind: 'path', re: /\bnew\s+(?:java\.io\.)?(?:File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)\s*\(|\b(?:Paths\.get|Path\.of|Files\.(?:newInputStream|newOutputStream|readAllBytes|write|delete))\s*\(/ },
+  { kind: 'ldap', re: /\b(?:DirContext|InitialDirContext|LdapContext)\b[^;]*|\.search\s*\(\s*\w*(?:base|filter|dn)\w*/i },
+  { kind: 'xpath', re: /\b(?:xpath|XPath)\.(?:evaluate|compile)\s*\(|\bXPathFactory\b/ },
+  { kind: 'template', re: /\.getWriter\s*\(\s*\)\s*\.(?:print|println|write|format|printf|append)\s*\(/ },
+  { kind: 'trust', re: /\.getSession\s*\(\s*\)\s*\.(?:setAttribute|putValue)\s*\(/ },
+  { kind: 'cookie', re: /\bnew\s+(?:javax\.servlet\.http\.)?Cookie\s*\(|\.setSecure\s*\(\s*false|\bSet-Cookie\b/ },
+  { kind: 'crypto', re: /\b(?:Cipher|MessageDigest|KeyGenerator)\.getInstance\s*\(|\bnew\s+(?:java\.util\.)?Random\s*\(/ },
   { kind: 'upload', re: /\b(?:save|write)\s*\(\s*os\.path\.join|\.save\s*\(\s*(?:os\.path\.join|f['"])|secure_filename|multer|move_uploaded_file/ },
 ];
 

@@ -98,8 +98,8 @@ export interface Candidate {
   confidence: number;
   /** Lane label that proposed it. */
   foundBy: string;
-  /** `discovery`, `variant`, `sink-sweep`. */
-  origin: 'discovery' | 'variant' | 'sink-sweep';
+  /** `discovery` (model read the code), `variant` (variant hunt), `sink-sweep` (unread risky call site), `pattern` (pattern-SAST hit). */
+  origin: 'discovery' | 'variant' | 'sink-sweep' | 'pattern';
   variantOf?: string;
 }
 
@@ -163,6 +163,8 @@ export interface Coverage {
 export interface PhaseStats {
   calls: number;
   errors: number;
+  /** Calls retried after a busy/rate-limit answer. */
+  retries?: number;
   inputTokens: number;
   outputTokens: number;
   ms: number;
@@ -196,6 +198,10 @@ export interface AgenticOptions {
   consensus?: 'any' | 'majority';
   /** Include test/doc/example files in discovery. Default false. */
   includeTests?: boolean;
+  /** Max discovery passes over the whole repo while budget allows (later passes look for what earlier ones missed). Default 3. */
+  discoveryPasses?: number;
+  /** Do not queue pattern-SAST hits for verification. */
+  noPatternCandidates?: boolean;
   /** Skip the variant hunt. */
   noVariants?: boolean;
   /** Ask a model for a short threat-model narrative (1 call). Default true. */
@@ -203,6 +209,10 @@ export interface AgenticOptions {
   onProgress?: (phase: string, done: number, total: number) => void;
   /** Debug hook: every model call and its raw answer (or error). */
   trace?: (phase: string, lane: string, req: LlmRequest, res: LlmResponse | null, error?: string) => void;
+  /** Retries per call on busy/rate-limit errors (shared backoff). Default 8. */
+  maxRetries?: number;
+  /** Test seam for waiting. */
+  sleep?: (ms: number) => Promise<void>;
   /** Test seam for the clock. */
   now?: () => number;
 }

@@ -82,6 +82,7 @@ export const CWE: Record<string, CweInfo> = {
   'CWE-20': { name: 'Improper Input Validation', severity: 'medium', family: 'validation' },
   'CWE-1236': { name: 'CSV Injection', severity: 'low', family: 'csv' },
   'CWE-74': { name: 'Injection', severity: 'high', family: 'injection' },
+  'CWE-501': { name: 'Trust Boundary Violation', severity: 'medium', family: 'trustbound' },
 };
 
 /** Normalise `89`, `cwe89`, `CWE-089: SQL...` to `CWE-89`. Unknown input gives `CWE-20`. */
@@ -117,6 +118,10 @@ export const SINK_CWE: Record<string, string> = {
   xxe: 'CWE-611',
   secret: 'CWE-798',
   upload: 'CWE-434',
+  ldap: 'CWE-90',
+  xpath: 'CWE-643',
+  trust: 'CWE-501',
+  cookie: 'CWE-614',
 };
 
 export const SEVERITIES = ['info', 'low', 'medium', 'high', 'critical'] as const;

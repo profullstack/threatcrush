@@ -118,6 +118,7 @@ export async function agenticScanCommand(target: string, opts: AgenticScanOption
       aiUrl: opts.aiUrl,
       paidFallback: opts.paidFallback,
       c0mputeTimeoutMs: opts.c0mputeTimeoutMs,
+      c0mputeConcurrency: Math.max(2, (opts.concurrency ?? 4) * Math.max(1, opts.models?.length ?? 1) * 2),
     });
   } catch (err) {
     say(chalk.red(`agentic scan: ${(err as Error).message}`));

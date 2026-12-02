@@ -172,7 +172,7 @@ describe('verification evidence', () => {
   });
 
   it('keeps the complete findings from an answer cut off by the output limit', () => {
-    const cut = '```json\n{"findings":[{"file":"a.py","line":3,"cwe":"CWE-89","sink":"x \\"}\" y"},{"file":"a.py","line":9,"cwe":"CWE-78"},{"file":"a.py","line":12,"cwe":"CWE-7';
+    const cut = '```json\n{"findings":[{"file":"a.py","line":3,"cwe":"CWE-89","sink":"x \\"}\\" y"},{"file":"a.py","line":9,"cwe":"CWE-78"},{"file":"a.py","line":12,"cwe":"CWE-7';
     const got = parseDiscovery(cut, ['a.py'], 'l');
     expect(got.map((g) => g.line)).toEqual([3, 9]);
   });
@@ -187,7 +187,7 @@ describe('verification evidence', () => {
 describe('end to end with a mocked model', () => {
   it('finds every labelled bug, drops the fabricated one, and the variant hunt finds the bug discovery skipped', async () => {
     const llm = new OracleLlm();
-    const report = await runAgenticScan(root, { lanes: [llm], budget: { tokens: 200_000 } });
+    const report = await runAgenticScan(root, { lanes: [llm], budget: { tokens: 200_000 }, noPatternCandidates: true });
     const s = score(report.findings, truth, { tolerance: 2 });
     expect(s.tp).toBe(truth.filter((t) => t.vulnerable).length);
     expect(s.trapHits).toBe(0);
@@ -212,6 +212,39 @@ describe('end to end with a mocked model', () => {
     expect(report.coverage.filesReviewed).toBeLessThan(3);
     // Something useful still comes out of what was read or swept.
     expect(report.findings.length + report.dropped.length).toBeGreaterThan(0);
+  });
+
+  it('queues pattern-SAST hits the model did not raise', async () => {
+    const report = await runAgenticScan(root, { lanes: [new OracleLlm()], budget: { tokens: 200_000 }, noVariants: true });
+    expect(report.findings.find((f) => f.file === 'reports.py')?.origin).toBe('pattern');
+  });
+
+  it('runs complementary discovery passes while budget allows, and only one when it does not', async () => {
+    const many = new OracleLlm();
+    await runAgenticScan(root, { lanes: [many], budget: { tokens: 400_000 }, noVariants: true, modelThreatModel: false });
+    const passes = many.calls.filter((c) => c.feature?.includes('discovery'));
+    expect(passes.some((c) => /Already reported/.test(c.user))).toBe(true);
+    const one = new OracleLlm();
+    await runAgenticScan(root, { lanes: [one], budget: { tokens: 400_000 }, noVariants: true, modelThreatModel: false, discoveryPasses: 1 });
+    expect(one.calls.filter((c) => /Already reported/.test(c.user))).toHaveLength(0);
+  });
+
+  it('reads near-JSON verifier answers and unglues run-together fields', () => {
+    const a = parseVerify("{'verdict': 'confirmed', 'sink_line': 3, 'sink_code': 'cur.execute(q)', 'source_code': 'request.args', 'path': 'a -> b',}", 'CWE-89');
+    expect(a).toMatchObject({ verdict: 'confirmed', sinkLine: 3, sinkCode: 'cur.execute(q)' });
+    const lines = ['q = request.args["x"]', 'cur.execute(q)'];
+    const glued = parseVerify('{"verdict":"confirmed","sink_line":2,"sink_code":"cur.execute(q)\\",\\"source_code\\":\\"x","source_code":"request.args","path":"request.args -> q -> execute"}', 'CWE-89');
+    const cand: Candidate = { file: 'a.py', line: 2, cwe: 'CWE-89', title: 't', severity: 'high', source: '', sink: '', description: '', confidence: 0.5, foundBy: 'x', origin: 'discovery' };
+    expect(enforceCitation(lines, cand, glued).ok).toBe(true);
+  });
+
+  it('accepts a source that lives in the file that calls this one', () => {
+    const lines = ['def report(month):', '    cur.execute(f"SELECT * FROM s WHERE m = {month}")'];
+    const caller = ['from reports import report', 'report(request.args.get("month"))'];
+    const cand: Candidate = { file: 'reports.py', line: 2, cwe: 'CWE-89', title: 't', severity: 'high', source: '', sink: '', description: '', confidence: 0.5, foundBy: 'x', origin: 'discovery' };
+    const a = parseVerify('{"verdict":"confirmed","sink_line":2,"sink_code":"cur.execute(f\\"SELECT * FROM s WHERE m = {month}\\")","source_code":"request.args.get(\\"month\\")","path":"request.args -> report(month) -> execute"}', 'CWE-89');
+    expect(enforceCitation(lines, cand, a).ok).toBe(false);
+    expect(enforceCitation(lines, cand, a, [caller]).ok).toBe(true);
   });
 
   it('uses the sink sweep for code discovery never reached', async () => {
@@ -246,6 +279,25 @@ describe('end to end with a mocked model', () => {
     const b = new OracleLlm('b', { model: 'same' });
     const r = await runAgenticScan(root, { lanes: [a, b], budget: { tokens: 400_000 }, noVariants: true });
     for (const f of r.findings) expect(f.agreement).toMatchObject({ confirmed: 1, voted: 1 });
+  });
+
+  it('waits out a saturated provider instead of failing every call (the collapse-to-zero bug)', async () => {
+    const inner = new OracleLlm();
+    let n = 0;
+    const flaky: Llm = {
+      label: 'flaky',
+      async generate(req) {
+        n += 1;
+        if (n % 3 !== 0) throw new Error('AI generation failed (c0mpute: parked 27s after capacity; anthropic: 429 Number of concurrent connections has exceeded your rate limit)');
+        return inner.generate(req);
+      },
+    };
+    const waits: number[] = [];
+    const r = await runAgenticScan(root, { lanes: [flaky], budget: { tokens: 200_000 }, concurrency: 1, sleep: async (ms) => void waits.push(ms), noVariants: true });
+    expect(r.findings.length).toBeGreaterThan(5);
+    expect(r.phases.discovery.errors + r.phases.verify.errors).toBe(0);
+    expect(r.phases.discovery.retries).toBeGreaterThan(0);
+    expect(Math.max(...waits)).toBeGreaterThanOrEqual(20_000);
   });
 
   it('stops calling a lane whose key is rejected', async () => {

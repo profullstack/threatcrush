@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildChunks, estimateTokens, renderLines } from './chunk';
-import { SINK_CWE, cweFamily, cweInfo } from './cwe';
+import { CWE, SINK_CWE, cweFamily, cweInfo, normalizeCwe } from './cwe';
 import { maskFile } from './mask';
 import {
   DISCOVERY_SYSTEM,
@@ -49,7 +49,9 @@ const SEV_RANK: Record<Severity, number> = { info: 0, low: 1, medium: 2, high: 3
 export const DEFAULT_BUDGET = 400_000;
 
 /** Fatal-for-this-lane errors: no point sending the next chunk. */
-const LANE_DEAD = /\b(401|403)\b|invalid api key|unauthori[sz]ed|ECONNREFUSED|ENOTFOUND|daily limit|no usable model|All providers failed/i;
+const LANE_DEAD = /\b(401|403)\b|invalid api key|unauthori[sz]ed|ECONNREFUSED|ENOTFOUND|daily limit|no usable model|credit balance|billing/i;
+/** Busy, not broken: wait and try again. */
+const TRANSIENT = /\b(429|5\d\d)\b|parked|capacity|rate limit|overloaded|concurrent connections|timed? ?out|timeout|stall|ECONNRESET|socket hang up|no free node|fetch failed|empty answer/i;
 
 /**
  * Token budget with per-phase shares. Unused share rolls forward: what
@@ -195,6 +197,16 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
     return l;
   };
 
+  const importedBy = new Map<string, string[]>();
+  for (const f of model.files) for (const imp of f.imports) importedBy.set(imp, [...(importedBy.get(imp) ?? []), f.path]);
+  const neighboursOf = (file: string): string[] => [...new Set([...(fileInfo.get(file)?.imports ?? []), ...(importedBy.get(file) ?? [])])].slice(0, 12);
+
+  // Capacity is shared: when any call hears "busy", every worker waits, so a
+  // saturated provider slows the scan down instead of failing it to zero.
+  let pauseUntil = 0;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const maxRetries = opts.maxRetries ?? 8;
+
   async function call(lane: Llm, phase: Phase, req: LlmRequest): Promise<LlmResponse | null> {
     if (deadLanes.has(lane.label)) return null;
     const estimate = estimateTokens(req.system) + estimateTokens(req.user) + req.maxTokens;
@@ -203,22 +215,40 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
     const stats = phases[phase];
     stats.calls += 1;
     try {
-      const res = await lane.generate(req);
-      const actual = (res.inputTokens || estimate - req.maxTokens) + (res.outputTokens || estimateTokens(res.text));
-      budget.settle(phase, estimate, actual);
-      stats.inputTokens += res.inputTokens;
-      stats.outputTokens += res.outputTokens;
-      answered.set(`${res.provider}:${res.model}`, (answered.get(`${res.provider}:${res.model}`) ?? 0) + 1);
-      opts.trace?.(phase, lane.label, req, res);
-      return res;
-    } catch (err) {
-      budget.settle(phase, estimate, 0);
-      stats.errors += 1;
-      const msg = `${lane.label}: ${(err as Error).message}`.slice(0, 300);
-      opts.trace?.(phase, lane.label, req, null, msg);
-      if (errors.length < 20) errors.push(msg);
-      if (LANE_DEAD.test(msg)) deadLanes.add(lane.label);
-      return null;
+      for (let attempt = 0; ; attempt += 1) {
+        const wait = pauseUntil - now();
+        if (wait > 0) await sleep(wait);
+        if (deadLanes.has(lane.label)) {
+          budget.settle(phase, estimate, 0);
+          return null;
+        }
+        try {
+          const res = await lane.generate(req);
+          const actual = (res.inputTokens || estimate - req.maxTokens) + (res.outputTokens || estimateTokens(res.text));
+          budget.settle(phase, estimate, actual);
+          stats.inputTokens += res.inputTokens;
+          stats.outputTokens += res.outputTokens;
+          answered.set(`${res.provider}:${res.model}`, (answered.get(`${res.provider}:${res.model}`) ?? 0) + 1);
+          opts.trace?.(phase, lane.label, req, res);
+          return res;
+        } catch (err) {
+          const msg = `${lane.label}: ${(err as Error).message}`.slice(0, 300);
+          opts.trace?.(phase, lane.label, req, null, msg);
+          const dead = LANE_DEAD.test(msg);
+          if (!dead && TRANSIENT.test(msg) && attempt < maxRetries) {
+            stats.retries = (stats.retries ?? 0) + 1;
+            const parked = Number(/parked (\d+)s/.exec(msg)?.[1] ?? 0) * 1000;
+            const backoff = Math.max(parked, Math.min(60_000, 2_000 * 2 ** attempt));
+            pauseUntil = Math.max(pauseUntil, now() + backoff);
+            continue;
+          }
+          budget.settle(phase, estimate, 0);
+          stats.errors += 1;
+          if (errors.length < 20) errors.push(msg);
+          if (dead) deadLanes.add(lane.label);
+          return null;
+        }
+      }
     } finally {
       stats.ms += now() - t0;
     }
@@ -267,40 +297,62 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
       })
       .join('\n\n');
 
-  const discoveryTasks = function* () {
-    for (const chunk of chunks) for (const lane of opts.lanes) yield { chunk, lane };
-  };
-  const chunkLanesDone = new Map<string, number>();
-  await pool(discoveryTasks(), concurrency, async ({ chunk, lane }) => {
-    if (deadLanes.size === opts.lanes.length) return false;
-    const code = renderChunk(chunk);
-    const res = await call(lane, 'discovery', {
-      system: DISCOVERY_SYSTEM,
-      user: discoveryUser(model.summary, hypotheses, code),
-      maxTokens: 2500,
-      temperature: 0.1,
-      json: true,
-      feature: 'threatcrush-agentic-discovery',
+  const chunkCost = (chunk: Chunk) => chunk.tokens + estimateTokens(DISCOVERY_SYSTEM) + estimateTokens(model.summary + hypotheses) + 2500 + 200;
+  const alreadyFor = (chunk: Chunk): string[] =>
+    candidates
+      .filter((c) => chunk.parts.some((p) => p.file === c.file && c.line >= p.startLine && c.line <= p.endLine))
+      .map((c) => `- ${c.file}:${c.line} ${c.cwe} ${c.title}`)
+      .filter((v, i, a) => a.indexOf(v) === i)
+      .slice(0, 40);
+
+  async function discoveryPass(pass: number): Promise<void> {
+    const tasks = function* () {
+      for (const chunk of chunks) for (const lane of opts.lanes) yield { chunk, lane };
+    };
+    const chunkLanesDone = new Map<string, number>();
+    await pool(tasks(), concurrency, async ({ chunk, lane }) => {
+      if (deadLanes.size === opts.lanes.length) return false;
+      const code = renderChunk(chunk);
+      const res = await call(lane, 'discovery', {
+        system: DISCOVERY_SYSTEM,
+        user: discoveryUser(model.summary, hypotheses, code, pass > 1 ? alreadyFor(chunk) : []),
+        maxTokens: 2500,
+        temperature: pass === 1 ? 0.1 : 0.4,
+        json: true,
+        feature: 'threatcrush-agentic-discovery',
+      });
+      if (!res) {
+        if (pass === 1 && budget.remaining('discovery') < estimateTokens(code) + 2500) truncated = true;
+        return deadLanes.has(lane.label) && deadLanes.size === opts.lanes.length ? false : undefined;
+      }
+      if (pass === 1) {
+        for (const p of chunk.parts) {
+          const r = reviewed.get(p.file) ?? [];
+          r.push([p.startLine, p.endLine]);
+          reviewed.set(p.file, r);
+        }
+      }
+      const files = chunk.parts.map((p) => p.file);
+      for (const c of parseDiscovery(res.text, files, lane.label)) {
+        const inPart = chunk.parts.some((p) => p.file === c.file && c.line >= p.startLine - 2 && c.line <= p.endLine + 2);
+        if (inPart) candidates.push(c);
+      }
+      const n = (chunkLanesDone.get(chunk.id) ?? 0) + 1;
+      chunkLanesDone.set(chunk.id, n);
+      if (n === 1 && pass === 1) chunksDone += 1;
+      opts.onProgress?.(pass === 1 ? 'discovery' : `discovery pass ${pass}`, pass === 1 ? chunksDone : n, chunks.length);
     });
-    if (!res) {
-      if (budget.remaining('discovery') < estimateTokens(code) + 2500) truncated = true;
-      return deadLanes.has(lane.label) && deadLanes.size === opts.lanes.length ? false : undefined;
-    }
-    for (const p of chunk.parts) {
-      const r = reviewed.get(p.file) ?? [];
-      r.push([p.startLine, p.endLine]);
-      reviewed.set(p.file, r);
-    }
-    const files = chunk.parts.map((p) => p.file);
-    for (const c of parseDiscovery(res.text, files, lane.label)) {
-      const inPart = chunk.parts.some((p) => p.file === c.file && c.line >= p.startLine - 2 && c.line <= p.endLine + 2);
-      if (inPart) candidates.push(c);
-    }
-    const n = (chunkLanesDone.get(chunk.id) ?? 0) + 1;
-    chunkLanesDone.set(chunk.id, n);
-    if (n === 1) chunksDone += 1;
-    opts.onProgress?.('discovery', chunksDone, chunks.length);
-  });
+  }
+
+  await discoveryPass(1);
+  // Small and mid-size repos: spend leftover discovery budget on complementary passes.
+  // A second reader told what the first found reliably reports things the first skipped.
+  const maxPasses = Math.max(1, opts.discoveryPasses ?? 3);
+  for (let pass = 2; pass <= maxPasses && !truncated && chunksDone === chunks.length; pass += 1) {
+    const cost = chunks.reduce((a, c) => a + chunkCost(c), 0) * opts.lanes.length;
+    if (budget.remaining('discovery') < cost) break;
+    await discoveryPass(pass);
+  }
   if (chunksDone < chunks.length) truncated = true;
 
   const isReviewed = (file: string, line: number) =>
@@ -343,7 +395,32 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
       SEV_RANK[b.c.severity] - SEV_RANK[a.c.severity] ||
       b.c.confidence - a.c.confidence,
   );
-  const queue = [...merged.map((m) => m.c), ...sweep];
+  // Pattern-SAST hits the models did not raise: cheap to verify, and the verifier drops the noise.
+  const patternCands: Candidate[] = [];
+  for (const f of opts.noPatternCandidates ? [] : model.files) {
+    if (f.isTest || f.isDoc) continue;
+    for (const h of f.sastLines) {
+      if (merged.some((m) => m.c.file === f.path && Math.abs(m.c.line - h.line) <= 3)) continue;
+      if (patternCands.some((p) => p.file === f.path && Math.abs(p.line - h.line) <= 3)) continue;
+      const cwe = h.cwe ? normalizeCwe(h.cwe) : 'CWE-20';
+      patternCands.push({
+        file: f.path,
+        line: h.line,
+        cwe,
+        title: cweInfo(cwe).name,
+        severity: cweInfo(cwe).severity,
+        source: '',
+        sink: (linesOf(f.path)[h.line - 1] ?? '').trim().slice(0, 200),
+        description: `pattern rule ${h.ruleId} matched here; check whether it is a real, reachable issue.`,
+        confidence: 0.3,
+        foundBy: 'pattern-sast',
+        origin: 'pattern',
+      });
+    }
+  }
+  patternCands.sort((a, b) => (fileInfo.get(b.file)?.priority ?? 0) - (fileInfo.get(a.file)?.priority ?? 0));
+  const sweepFiltered = sweep.filter((sw) => !patternCands.some((p) => p.file === sw.file && Math.abs(p.line - sw.line) <= 3));
+  const queue = [...merged.map((m) => m.c), ...patternCands.slice(0, 150), ...sweepFiltered];
   const dropped: AgenticReport['dropped'] = [];
   const confirmed: { c: Candidate; votes: Vote[]; line: number; sourceLine?: number; answer: ReturnType<typeof parseVerify>[] }[] = [];
 
@@ -372,7 +449,9 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
           return;
         }
         const a = parseVerify(res.text, c.cwe);
-        const cite = enforceCitation(lines, c, a);
+        // A CWE number the table does not know (CWE-50 for pickle) loses to the candidate's known one.
+        if (!CWE[a.cwe] && CWE[c.cwe]) a.cwe = c.cwe;
+        const cite = enforceCitation(lines, c, a, neighboursOf(c.file).map(linesOf));
         if (cite.ok) {
           line ??= cite.line;
           sourceLine ??= cite.sourceLine;
@@ -557,7 +636,7 @@ export function triage(
       line,
       endLine: line,
       cwe,
-      title: c.origin === 'sink-sweep' ? cweInfo(cwe).name : c.title,
+      title: c.origin === 'sink-sweep' || c.origin === 'pattern' ? cweInfo(cwe).name : c.title,
       severity,
       confidence,
       message: a.reason || c.description,
