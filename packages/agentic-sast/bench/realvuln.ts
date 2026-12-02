@@ -109,13 +109,24 @@ function patternReported(root: string, exclude: string[] = []): Reported[] {
 }
 
 async function runOne(name: string, root: string, truth: GroundTruth[], opts: { exclude?: string[]; tolerance?: number; loc?: number }): Promise<Row> {
-  const setup = buildLanes({ models: flag('models')?.split(','), aiUrl: flag('ai-url') });
+  const setup = buildLanes({
+    models: flag('models')?.split(','),
+    aiUrl: flag('ai-url'),
+    c0mputeTimeoutMs: flag('c0mpute-timeout') ? Number(flag('c0mpute-timeout')) * 1000 : undefined,
+  });
+  let lastLog = 0;
   const t0 = Date.now();
   const report = await runAgenticScan(root, {
     lanes: setup.lanes,
     budget: { tokens: budgetTokens },
     exclude: opts.exclude,
     concurrency: Number(flag('concurrency') ?? '4'),
+    onProgress: (phase, done, total) => {
+      if (Date.now() - lastLog > 60_000 || done === total) {
+        lastLog = Date.now();
+        console.error(`    ${name}: ${phase} ${done}/${total}`);
+      }
+    },
   });
   const seconds = Math.round((Date.now() - t0) / 1000);
   mkdirSync(join(DIR, 'results', 'raw'), { recursive: true });
@@ -159,7 +170,7 @@ function report(title: string, rows: Row[]): void {
   for (const r of rows) {
     const fp = r.agentic.trapHits + r.agentic.unlabelled;
     lines.push(
-      `| ${r.name} | ${r.loc.toLocaleString()} | ${r.agentic.tp}/${r.agentic.fn}/${fp} | ${pct(r.agentic.precision)} | ${pct(r.agentic.recall)} | ${pct(r.agenticStrict.recall)} | ${pct(r.pattern.precision)} | ${pct(r.pattern.recall)} | ${pct(r.coverage.locTotal ? r.coverage.locReviewed / r.coverage.locTotal : 0)} | ${r.tokens.toLocaleString()} | ${r.seconds} |`,
+      `| ${r.name} | ${r.loc.toLocaleString()} | ${r.agentic.tp}/${r.agentic.fn}/${fp} | ${pct(r.agentic.precision)} | ${pct(r.agentic.recall)} | ${pct(r.agenticStrict.recall)} | ${pct(r.pattern.precision)} | ${pct(r.pattern.recall)} | ${pct(r.coverage.locTotal ? r.coverage.locReviewed / r.coverage.locTotal : 0)} | ${r.tokens.toLocaleString()} | ${Number.isNaN(r.seconds) ? '-' : r.seconds} |`,
     );
   }
   lines.push('', '### By LOC bucket', '', '| bucket | targets | agentic P | agentic R | agentic F1 | pattern P | pattern R |', '|---|---:|---:|---:|---:|---:|---:|');
@@ -265,8 +276,38 @@ async function fixture(): Promise<void> {
   report('ThreatCrush vulnshop fixture', rows);
 }
 
+/** Score every finished RealVuln target from results/raw, e.g. after stopping a long run early. */
+async function summarize(): Promise<void> {
+  const repos = jsonl<RepoRow>(await download('repos.jsonl'));
+  const findings = jsonl<FindingRow>(await download('findings.jsonl'));
+  const rows: Row[] = [];
+  for (const r of repos) {
+    const rawPath = join(DIR, 'results', 'raw', `${r.repo_id}.json`);
+    if (!existsSync(rawPath)) continue;
+    const rep = JSON.parse(readFileSync(rawPath, 'utf-8')) as AgenticReport;
+    const truth: GroundTruth[] = findings
+      .filter((f) => f.repo_id === r.repo_id)
+      .map((f) => ({ id: f.finding_id, repo: f.repo_id, file: f.file, line: f.start_line, endLine: f.end_line, cwes: f.acceptable_cwes?.length ? f.acceptable_cwes : [f.primary_cwe], vulnerable: f.is_vulnerable }));
+    const loc = r.loc ?? locOf(join(DIR, 'repos', r.repo_id));
+    rows.push({
+      name: r.repo_id,
+      loc,
+      bucket: bucket(loc),
+      agentic: score(toReported(rep), truth, { tolerance: 10, familyMatch: true }),
+      agenticStrict: score(toReported(rep), truth, { tolerance: 10, familyMatch: false }),
+      pattern: score(patternReported(join(DIR, 'repos', r.repo_id)), truth, { tolerance: 10, familyMatch: true }),
+      coverage: rep.coverage,
+      tokens: rep.budget.used,
+      answered: rep.answered,
+      seconds: rep.elapsedMs ? Math.round(rep.elapsedMs / 1000) : Number.NaN,
+      errors: rep.phases.discovery.errors + rep.phases.verify.errors + rep.phases.variants.errors,
+    });
+  }
+  report('RealVuln v2 (non-kolega-hosted targets, finished runs)', rows);
+}
+
 mkdirSync(DIR, { recursive: true });
-const main = mode === 'realvuln' ? realvuln : mode === 'owasp-java' ? owaspJava : fixture;
+const main = mode === 'realvuln' ? realvuln : mode === 'owasp-java' ? owaspJava : mode === 'summarize' ? summarize : fixture;
 main().catch((err) => {
   console.error(err);
   process.exit(1);

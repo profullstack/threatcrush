@@ -20,7 +20,7 @@ export interface LaneOptions {
   aiKey?: string;
   /** Default true (house rule), but only for keys present in env. */
   paidFallback?: boolean;
-  /** Per-call c0mpute timeout. Default 60 s; the stall timer is half that. */
+  /** Per-call c0mpute timeout. Default 30 s; the stall timer is half that (min 15 s). */
   c0mputeTimeoutMs?: number;
   env?: Record<string, string | undefined>;
   /** c0mpute jobs in flight for the whole scan. Default 8 (the library default of 2 starves a scan). */
@@ -111,7 +111,7 @@ export function buildLanes(opts: LaneOptions = {}): LaneSetup {
     };
   }
 
-  const timeoutMs = opts.c0mputeTimeoutMs ?? 60_000;
+  const timeoutMs = opts.c0mputeTimeoutMs ?? 30_000;
   const paid = opts.paidFallback ?? !/^(0|off|false|no)$/i.test(env.AI_PAID_FALLBACK ?? '');
   const router =
     opts.router ??
