@@ -103,6 +103,7 @@ threatcrush action-center # Fleet-wide detections, host health and queued action
 threatcrush scan ./src   # Scan code for vulnerabilities & secrets
 threatcrush scan . --format sarif --output out.sarif --fail-on critical,high
 threatcrush scan . --verify    # AI second-read of every finding; drops confident false positives
+threatcrush scan --agentic .   # LLM-driven SAST: threat model, chunked review, cited source->sink verification, variant hunt
 sudo threatcrush scan --host   # Rootkit / host integrity scan of this machine (alias: host-scan)
 sudo threatcrush respond ...   # Incident response: kill sessions, ban, pull stolen keys, lock sshd (dry run unless --apply)
 threatcrush pentest URL  # Quick web security checks against a URL
@@ -135,6 +136,38 @@ C0MPUTE_API_KEY=ik_live_... threatcrush scan . --verify --format json   # c0mput
 ```
 
 See [docs/scan-verify.md](docs/scan-verify.md) for flags, models and output.
+
+### Agentic SAST (`--agentic`)
+
+`threatcrush scan --agentic <dir>` has a model review the code itself, not just
+the rule hits. It runs five phases under a token budget:
+
+1. A threat model built without model calls: entry points, input sources,
+   sinks, import graph and pattern hits.
+2. Chunked review, riskiest code first.
+3. A strict second pass that must quote the sink, the attacker source and
+   the source->sink path. The quotes are checked against the file, and the
+   finding is dropped if they don't match.
+4. Triage and dedupe across chunks and models.
+5. A variant hunt for every confirmed sink.
+
+Large repos are read riskiest-first until `--budget` is spent. Unread risky
+call sites get a cheap sink sweep. Coverage is always printed.
+
+```bash
+threatcrush scan --agentic . --budget 2m --out findings.json --sarif agentic.sarif
+threatcrush scan --agentic . --models c0mpute:qwen2.5-coder:7b,anthropic:claude-haiku-5-5 --consensus majority
+threatcrush scan --agentic . --ai-url http://localhost:11434/v1 --models qwen2.5-coder:7b   # code stays local
+```
+
+This uploads code chunks to the model provider. c0mpute goes first, with
+OpenAI/Anthropic as a fallback only when their key is set; `--no-paid-fallback`
+keeps code on c0mpute. Output is Semgrep-compatible JSON and SARIF, and
+signed-in runs land in your org's findings (MCP `findings_list`, `engine:
+"agentic"`). See
+[docs/agentic-sast.md](https://github.com/profullstack/threatcrush/blob/master/docs/agentic-sast.md)
+for the benchmarks and the
+[clean-room record](https://github.com/profullstack/threatcrush/blob/master/docs/clean-room.md).
 
 ### Host integrity / rootkit scan
 

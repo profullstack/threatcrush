@@ -100,6 +100,11 @@ export interface SyncResult {
   raised: RaisedFinding[];
 }
 
+/** Scopes whose runs sample the target (agentic LLM review) rather than cover it. */
+export function isSampledScope(scope: string | null | undefined): boolean {
+  return (scope ?? "").split(";").includes("agentic");
+}
+
 /**
  * Folds one finished run into scan_findings. Only a succeeded run can mark
  * findings fixed: a failed run proves nothing about what is gone.
@@ -158,7 +163,10 @@ export async function syncRunFindings(
     if (insErr) throw new Error(`scan_findings insert: ${insErr.message}`);
   }
 
-  if (run.status === "succeeded") {
+  // An agentic (LLM) scan reads a budgeted, prioritised sample and is not
+  // deterministic: a finding it did not repeat this run is not evidence of a
+  // fix. Only deterministic scopes auto-close on absence.
+  if (run.status === "succeeded" && !isSampledScope(scope)) {
     const seen = new Set(found.map((f) => f.fingerprint));
     const gone = (existing ?? []).filter((e) => ACTIVE.includes(e.status as FindingStatus) && !seen.has(e.fingerprint as string));
     if (gone.length) {
@@ -179,7 +187,7 @@ const SEVERITY_LIST = ["critical", "high", "medium", "low", "info"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const csv = (v: unknown) => (typeof v === "string" ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
 
-export interface FindingFilters { status?: unknown; severity?: unknown; source?: unknown; property_id?: unknown; limit?: unknown; offset?: unknown }
+export interface FindingFilters { status?: unknown; severity?: unknown; source?: unknown; engine?: unknown; property_id?: unknown; limit?: unknown; offset?: unknown }
 
 /** One page of an org's findings, newest-seen first, plus totals per status. Default view: open + acknowledged. */
 export async function listFindings(admin: SupabaseClient, orgId: string, f: FindingFilters = {}) {
@@ -196,6 +204,9 @@ export async function listFindings(admin: SupabaseClient, orgId: string, f: Find
     .in("status", statuses.length ? statuses : ["open", "acknowledged"]);
   if (severities.length) q = q.in("severity", severities);
   if (sources.length) q = q.in("source", sources);
+  // engine=agentic: findings from `threatcrush scan --agentic`; engine=pattern: everything else.
+  if (f.engine === "agentic") q = q.like("scope", "%agentic%");
+  else if (f.engine === "pattern") q = q.not("scope", "like", "%agentic%");
   if (typeof f.property_id === "string" && UUID.test(f.property_id)) q = q.eq("property_id", f.property_id);
   const { data, count, error } = await q.order("last_seen_at", { ascending: false }).range(offset, offset + limit - 1);
   if (error) throw new Error(`list findings: ${error.message}`);

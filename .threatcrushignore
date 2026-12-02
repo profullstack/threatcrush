@@ -23,3 +23,8 @@ modules/code-scanner/src/**/rules.ts
 # payload patterns by design.
 apps/cli/vendor/coreruleset
 apps/cli/src/core/crs/rules.generated.ts
+
+# Agentic SAST: the deliberately vulnerable fixture app and the sink/source
+# signal tables (patterns of vulnerable code by design).
+packages/agentic-sast/fixtures
+packages/agentic-sast/src/repomap.ts

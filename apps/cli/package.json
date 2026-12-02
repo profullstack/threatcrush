@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@threatcrush/agent-firewall": "workspace:*",
+    "@threatcrush/agentic-sast": "workspace:*",
     "@threatcrush/attack-map": "workspace:*",
     "@threatcrush/av": "workspace:*",
     "@threatcrush/event-detail": "workspace:*",

@@ -29,7 +29,7 @@ export default defineConfig({
   // both safe and what keeps the published CLI dependency-light.
   noExternal: ['chalk', 'ora', '@iarna/toml', 'commander', '@threatcrush/scan', '@threatcrush/agent-firewall', 'yaml', '@threatcrush/av', '@threatcrush/attack-map', '@threatcrush/event-detail', '@profullstack/hqtui',
     // ESM-only, zero dependencies: same reasoning as hqtui. Used by `scan --verify`.
-    '@profullstack/ai-providers'],
+    '@profullstack/ai-providers', '@threatcrush/agentic-sast'],
 
   async onSuccess() {
     // Ship the systemd unit template alongside the compiled bundle.

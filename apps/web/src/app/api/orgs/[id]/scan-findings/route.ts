@@ -14,7 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const s = new URL(req.url).searchParams;
   try {
     return NextResponse.json(await listFindings(admin, orgId, {
-      status: s.get("status"), severity: s.get("severity"), source: s.get("source"),
+      status: s.get("status"), severity: s.get("severity"), source: s.get("source"), engine: s.get("engine"),
       property_id: s.get("property_id"), limit: s.get("limit"), offset: s.get("offset"),
     }));
   } catch (e) {

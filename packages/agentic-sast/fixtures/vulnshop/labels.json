@@ -1,0 +1,25 @@
+{
+  "about": "ThreatCrush's own fixture (not derived from any other benchmark). Files are stored as .txt so code scanners do not raise alerts on deliberately vulnerable code; tests and the bench write them out with the .txt removed. Lines are found by 'match' so the source files carry no hints.",
+  "vulnerable": [
+    { "file": "app.py", "match": "app.secret_key =", "cwe": ["CWE-798", "CWE-321", "CWE-259"] },
+    { "file": "app.py", "match": "WHERE id = \" + pid", "cwe": ["CWE-89"] },
+    { "file": "app.py", "match": "\"ping -c 1 \" + host", "cwe": ["CWE-78", "CWE-77"] },
+    { "file": "app.py", "match": "render_template_string(\"<h1>Hello", "cwe": ["CWE-1336", "CWE-94", "CWE-79", "CWE-95"] },
+    { "file": "app.py", "match": "pickle.loads(blob)", "cwe": ["CWE-502"] },
+    { "file": "app.py", "match": "send_file(os.path.join", "cwe": ["CWE-22", "CWE-23", "CWE-73"] },
+    { "file": "app.py", "match": "return redirect(request.args", "cwe": ["CWE-601"] },
+    { "file": "app.py", "match": "hashlib.md5(password", "cwe": ["CWE-328", "CWE-327", "CWE-916", "CWE-759"] },
+    { "file": "reports.py", "match": "WHERE month = '{month}'", "cwe": ["CWE-89"] },
+    { "file": "server.js", "match": "exec('convert '", "cwe": ["CWE-78", "CWE-77"] },
+    { "file": "server.js", "match": "fs.readFileSync(p", "cwe": ["CWE-22", "CWE-23", "CWE-73"] },
+    { "file": "server.js", "match": "'<p>Results for ' + req.query.q", "cwe": ["CWE-79", "CWE-80"] },
+    { "file": "server.js", "match": "eval(req.query.expr)", "cwe": ["CWE-95", "CWE-94"] }
+  ],
+  "safe": [
+    { "file": "app.py", "match": "WHERE id = ?\", (pid,)" },
+    { "file": "app.py", "match": "check_output([\"uptime\"])" },
+    { "file": "reports.py", "match": "LIMIT ?\", (int(limit),)" },
+    { "file": "server.js", "match": "escapeHtml(req.query.q)" },
+    { "file": "server.js", "match": "exec('git rev-parse HEAD'" }
+  ]
+}

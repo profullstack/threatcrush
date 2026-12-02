@@ -1,0 +1,28 @@
+{
+  "name": "@threatcrush/agentic-sast",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LLM-driven SAST for ThreatCrush: threat model, discovery, verification, triage and variant hunt under a token budget.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bench": "npx --yes tsx bench/realvuln.ts"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "^0.3.3",
+    "@threatcrush/scan": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  }
+}

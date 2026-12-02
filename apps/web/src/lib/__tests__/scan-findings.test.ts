@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-import { fingerprintOf, normalizeFindings, syncRunFindings, urlSafe } from "@/lib/scan-findings";
+import { fingerprintOf, isSampledScope, normalizeFindings, syncRunFindings, urlSafe } from "@/lib/scan-findings";
 
 type Row = Record<string, unknown>;
 
@@ -97,6 +97,16 @@ describe("syncRunFindings", () => {
     rows.find((r) => r.type === "c")!.status = "acknowledged";
     await syncRunFindings(client, run([F("c")]));
     expect(rows.map((r) => r.status)).toEqual(["false_positive", "ignored", "acknowledged"]);
+  });
+
+  it("an agentic (sampled) run never auto-fixes a finding it did not repeat", async () => {
+    const { rows, client } = fakeDb();
+    const agentic = (fs: Row[]) => ({ ...run(fs), scope: "path=.;agentic" });
+    await syncRunFindings(client, agentic([F("a"), F("b")]));
+    expect((await syncRunFindings(client, agentic([F("a")]))).fixed).toBe(0);
+    expect(rows.every((r) => r.status === "open")).toBe(true);
+    expect(isSampledScope("path=.;agentic;models=a,b")).toBe(true);
+    expect(isSampledScope("path=.;deps")).toBe(false);
   });
 
   it("a failed run records what it saw but fixes nothing", async () => {

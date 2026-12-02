@@ -62,6 +62,9 @@ jobs:
       - name: Test attack-map package
         run: pnpm --filter @threatcrush/attack-map test
 
+      - name: Test agentic SAST package
+        run: pnpm --filter @threatcrush/agentic-sast test && pnpm --filter @threatcrush/agentic-sast typecheck
+
       - name: Test event-detail package
         run: pnpm --filter @threatcrush/event-detail test && pnpm --filter @threatcrush/event-detail typecheck
 

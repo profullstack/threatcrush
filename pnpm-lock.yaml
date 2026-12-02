@@ -55,6 +55,9 @@ importers:
       '@threatcrush/agent-firewall':
         specifier: workspace:*
         version: link:../../packages/agent-firewall
+      '@threatcrush/agentic-sast':
+        specifier: workspace:*
+        version: link:../../packages/agentic-sast
       '@threatcrush/attack-map':
         specifier: workspace:*
         version: link:../../packages/attack-map
@@ -581,6 +584,25 @@ importers:
       tsup:
         specifier: ^9.0.0
         version: 9.0.0(jiti@2.7.0)(postcss@8.5.31)(typescript@6.0.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: ^5.0.5
+        version: 5.0.5(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(jsdom@30.1.3(@noble/hashes@1.8.0))(vite@8.3.5(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))
+
+  packages/agentic-sast:
+    dependencies:
+      '@profullstack/ai-providers':
+        specifier: ^0.3.3
+        version: 0.3.3
+      '@threatcrush/scan':
+        specifier: workspace:*
+        version: link:../scan
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.5
+        version: 26.6.5
       typescript:
         specifier: ^6.0.3
         version: 6.0.3

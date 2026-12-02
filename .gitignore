@@ -52,3 +52,7 @@ supabase/supabase/.temp/
 ~/.threatcrush/
 supabase/.temp
 supabase/.temp
+
+# Agentic SAST bench data, if REALVULN_DIR is pointed inside the repo (default is ~/scratch/realvuln)
+realvuln/
+.realvuln/

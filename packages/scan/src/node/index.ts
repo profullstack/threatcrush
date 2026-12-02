@@ -6,7 +6,7 @@
  * filesystem exists: the CLI, the daemon, a server route.
  */
 
-export { scanPath } from './walk';
+export { compileExcludes, scanPath } from './walk';
 export type { ScanOptions, ScanReport } from './walk';
 
 export { scanDependencies } from './dependencies';

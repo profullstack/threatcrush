@@ -105,7 +105,7 @@ const TOOLS = [
   {
     name: "findings_list",
     description:
-      "Your org's tracked findings from threatcrush scan, pentest and ai-scan (deduped across runs, with a triage status). Default: open + acknowledged. Session token or tc_agent_ key.",
+      "Your org's tracked findings from threatcrush scan (pattern and --agentic), pentest and ai-scan (deduped across runs, with a triage status). Default: open + acknowledged. Session token or tc_agent_ key.",
     inputSchema: {
       type: "object",
       properties: {
@@ -113,6 +113,7 @@ const TOOLS = [
         status: { type: "string", description: "Comma list of open, acknowledged, fixed, false_positive, ignored, or all" },
         severity: { type: "string", description: "Comma list of critical, high, medium, low, info" },
         source: { type: "string", description: "Comma list of scan, pentest, ai-scan" },
+        engine: { type: "string", description: "agentic (LLM review from `threatcrush scan --agentic`, with source->sink path in details) or pattern (rule engine)" },
         limit: { type: "number", description: "Max 500, default 100" },
       },
     },

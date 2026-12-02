@@ -1,0 +1,13 @@
+import sqlite3
+
+
+def monthly_report(month):
+    cur = sqlite3.connect("shop.db").cursor()
+    cur.execute(f"SELECT sku, SUM(qty) FROM sales WHERE month = '{month}' GROUP BY sku")
+    return {"rows": cur.fetchall()}
+
+
+def top_products(limit=10):
+    cur = sqlite3.connect("shop.db").cursor()
+    cur.execute("SELECT sku FROM sales ORDER BY qty DESC LIMIT ?", (int(limit),))
+    return [r[0] for r in cur.fetchall()]

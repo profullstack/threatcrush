@@ -1,0 +1,37 @@
+const express = require('express');
+const { exec } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+
+const app = express();
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+app.get('/convert', (req, res) => {
+  exec('convert ' + req.query.src + ' out.png', (err, stdout) => res.send(stdout));
+});
+
+app.get('/file', (req, res) => {
+  const p = path.join(__dirname, 'public', req.query.name);
+  res.send(fs.readFileSync(p, 'utf8'));
+});
+
+app.get('/search', (req, res) => {
+  res.send('<p>Results for ' + req.query.q + '</p>');
+});
+
+app.get('/search/safe', (req, res) => {
+  res.send('<p>Results for ' + escapeHtml(req.query.q) + '</p>');
+});
+
+app.get('/calc', (req, res) => {
+  res.send(String(eval(req.query.expr)));
+});
+
+app.get('/version', (req, res) => {
+  exec('git rev-parse HEAD', (err, stdout) => res.send(stdout));
+});
+
+app.listen(3000);
