@@ -7,6 +7,7 @@ import {
   mergeVerdicts,
   parseCheckInput,
   redactSpans,
+  secretHints,
   verdictCacheKey,
   type Judge,
   type Policy,
@@ -54,6 +55,32 @@ describe('secrets', () => {
   it('redacts only the value of a bearer header', async () => {
     const r = await checkPayload({ direction: 'result', tool: 'http.request', payload: `Authorization: Bearer ${mix(40)}` });
     expect(r.redacted).toBe('Authorization: Bearer [REDACTED:bearer_token]');
+  });
+});
+
+describe('secret hints for investigation', () => {
+  // AWS's published example key id with its last letter changed, as testers do
+  // so the exempt exact placeholder still trips the rule.
+  const NEAR_EXAMPLE = ['AKIA', 'IOSFODNN7', 'EXAMPLQ'].join('');
+
+  it('fingerprints a secret without carrying it and marks no test value on a random key', async () => {
+    const r = await checkPayload({ direction: 'call', tool: 'http.request', payload: { query: { note: `key ${AWS_KEY} here` } } });
+    const f = r.findings.find((x) => x.rule_id === 'secret-aws-access-key')!;
+    expect(f.fingerprint).toMatch(/^[0-9a-f]{12}$/);
+    expect(f.test_value).toBeUndefined();
+    expect(JSON.stringify(r)).not.toContain(AWS_KEY);
+  });
+
+  it('marks a near-copy of a documentation key as a test value and still blocks it', async () => {
+    const r = await checkPayload({ direction: 'call', tool: 'http.request', payload: { query: { note: `key ${NEAR_EXAMPLE} here` } } });
+    expect(r.verdict).toBe('block');
+    expect(r.findings[0].test_value).toBe(true);
+  });
+
+  it('gives the same fingerprint for the same value and none for short values', () => {
+    expect(secretHints(AWS_KEY).fingerprint).toBe(secretHints(AWS_KEY).fingerprint);
+    expect(secretHints(AWS_KEY).fingerprint).not.toBe(secretHints(NEAR_EXAMPLE).fingerprint);
+    expect(secretHints('hunter2').fingerprint).toBeUndefined();
   });
 });
 
