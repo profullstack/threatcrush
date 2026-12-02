@@ -207,6 +207,13 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
   let pauseUntil = 0;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const maxRetries = opts.maxRetries ?? 8;
+  // Adaptive concurrency (AIMD): a 429 halves the calls allowed in flight and
+  // successes creep it back up. Paid APIs cap concurrent connections per key
+  // (two on ours), and pushing past that only buys more 429s.
+  const maxInFlight = Math.max(1, (opts.concurrency ?? 4) * opts.lanes.length);
+  let cap = maxInFlight;
+  let inFlight = 0;
+  let okStreak = 0;
 
   async function call(lane: Llm, phase: Phase, req: LlmRequest): Promise<LlmResponse | null> {
     if (deadLanes.has(lane.label)) return null;
@@ -223,8 +230,19 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
           budget.settle(phase, estimate, 0);
           return null;
         }
+        while (inFlight >= cap) await sleep(250);
+        inFlight += 1;
         try {
-          const res = await lane.generate(req);
+          let res: LlmResponse;
+          try {
+            res = await lane.generate(req);
+          } finally {
+            inFlight -= 1;
+          }
+          if (++okStreak >= 10 && cap < maxInFlight) {
+            cap += 1;
+            okStreak = 0;
+          }
           const actual = (res.inputTokens || estimate - req.maxTokens) + (res.outputTokens || estimateTokens(res.text));
           budget.settle(phase, estimate, actual);
           stats.inputTokens += res.inputTokens;
@@ -233,12 +251,18 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
           opts.trace?.(phase, lane.label, req, res);
           return res;
         } catch (err) {
-          const msg = `${lane.label}: ${(err as Error).message}`.slice(0, 300);
+          const full = `${lane.label}: ${(err as Error).message}`;
+          const msg = full.slice(0, 300);
           opts.trace?.(phase, lane.label, req, null, msg);
-          const dead = LANE_DEAD.test(msg);
-          if (!dead && TRANSIENT.test(msg) && attempt < maxRetries) {
+          const dead = LANE_DEAD.test(full);
+          if (!dead && TRANSIENT.test(full) && attempt < maxRetries) {
             stats.retries = (stats.retries ?? 0) + 1;
-            const parked = Number(/parked (\d+)s/.exec(msg)?.[1] ?? 0) * 1000;
+            okStreak = 0;
+            if (/\b429\b|concurrent|rate limit/i.test(full)) cap = Math.max(1, Math.floor(cap / 2));
+            // Wait for the SOONEST provider to come back, not the first one named:
+            // "c0mpute: parked 476s ...; anthropic: parked 56s" means 56 s.
+            const parks = [...full.matchAll(/parked (\d+)s/g)].map((m) => Number(m[1]) * 1000);
+            const parked = parks.length ? Math.min(...parks) : 0;
             const backoff = Math.max(parked, Math.min(60_000, 2_000 * 2 ** attempt));
             pauseUntil = Math.max(pauseUntil, now() + backoff);
             continue;
@@ -271,7 +295,7 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
     const res = await call(opts.lanes[0], 'threatModel', {
       system: THREAT_SYSTEM,
       user: `${model.summary}\n\nHighest-risk files:\n${top}`,
-      maxTokens: 500,
+      maxTokens: 1000,
       temperature: 0.2,
       json: true,
       feature: 'threatcrush-agentic-threat-model',
@@ -298,7 +322,7 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
       })
       .join('\n\n');
 
-  const chunkCost = (chunk: Chunk) => chunk.tokens + estimateTokens(DISCOVERY_SYSTEM) + estimateTokens(model.summary + hypotheses) + 2500 + 200;
+  const chunkCost = (chunk: Chunk) => chunk.tokens + estimateTokens(DISCOVERY_SYSTEM) + estimateTokens(model.summary + hypotheses) + 3000 + 200;
   const alreadyFor = (chunk: Chunk): string[] =>
     candidates
       .filter((c) => chunk.parts.some((p) => p.file === c.file && c.line >= p.startLine && c.line <= p.endLine))
@@ -317,13 +341,13 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
       const res = await call(lane, 'discovery', {
         system: DISCOVERY_SYSTEM,
         user: discoveryUser(model.summary, hypotheses, code, pass > 1 ? alreadyFor(chunk) : []),
-        maxTokens: 2500,
+        maxTokens: 3000,
         temperature: pass === 1 ? 0.1 : 0.4,
         json: true,
         feature: 'threatcrush-agentic-discovery',
       });
       if (!res) {
-        if (pass === 1 && budget.remaining('discovery') < estimateTokens(code) + 2500) truncated = true;
+        if (pass === 1 && budget.remaining('discovery') < estimateTokens(code) + 3000) truncated = true;
         return deadLanes.has(lane.label) && deadLanes.size === opts.lanes.length ? false : undefined;
       }
       if (pass === 1) {
@@ -440,7 +464,10 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
         const res = await call(lane, phase, {
           system: VERIFY_SYSTEM,
           user: verifyUser(c, code),
-          maxTokens: 500,
+          // Room for models that think before answering (claude-haiku-5-5
+          // does by default): at 500 the thinking alone used the cap and the
+          // answer came back empty.
+          maxTokens: 1200,
           temperature: 0,
           json: true,
           feature: 'threatcrush-agentic-verify',

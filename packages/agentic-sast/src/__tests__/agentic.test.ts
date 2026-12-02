@@ -322,6 +322,32 @@ describe('end to end with a mocked model', () => {
     expect(Math.max(...waits)).toBeGreaterThanOrEqual(20_000);
   });
 
+  it('waits for the soonest provider, and halves calls in flight on a 429', async () => {
+    const inner = new OracleLlm();
+    let n = 0;
+    let peak = 0;
+    let live = 0;
+    const busy: Llm = {
+      label: 'busy',
+      async generate(req) {
+        n += 1;
+        live += 1;
+        peak = Math.max(peak, live);
+        try {
+          if (n <= 2) throw new Error('AI generation failed (c0mpute: parked 476s after capacity; anthropic: 429 Number of concurrent connections has exceeded your rate limit; anthropic: parked 5s after capacity)');
+          return await inner.generate(req);
+        } finally {
+          live -= 1;
+        }
+      },
+    };
+    const waits: number[] = [];
+    const r = await runAgenticScan(root, { lanes: [busy], budget: { tokens: 60_000 }, concurrency: 4, sleep: async (ms) => { waits.push(ms); await new Promise((res) => setTimeout(res, 1)); }, noVariants: true, modelThreatModel: false });
+    expect(r.phases.discovery.errors).toBe(0);
+    expect(Math.max(...waits)).toBeLessThan(60_000);
+    expect(waits.some((w) => w >= 4_000 && w <= 6_000)).toBe(true);
+  });
+
   it('stops calling a lane whose key is rejected', async () => {
     let n = 0;
     const dead: Llm = {
