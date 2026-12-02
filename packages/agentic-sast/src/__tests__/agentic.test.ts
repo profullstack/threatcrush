@@ -9,6 +9,7 @@ import {
   buildChunks,
   buildLanes,
   buildThreatModel,
+  isVendored,
   enforceCitation,
   maskLine,
   parseDiscovery,
@@ -142,6 +143,16 @@ describe('threat model', () => {
   });
 });
 
+describe('vendored code', () => {
+  it('ranks third-party libraries copied into the tree like docs, not app code', () => {
+    expect(isVendored('static/jquery/jquery.js')).toBe(true);
+    expect(isVendored('static/bootstrap/js/bootstrap.bundle.js')).toBe(true);
+    expect(isVendored('web/js/app.js', '/*! jQuery v3.6.0 | (c) OpenJS Foundation */')).toBe(true);
+    expect(isVendored('app/static/js/main.js', 'const x = 1;')).toBe(false);
+    expect(isVendored('core/views.py')).toBe(false);
+  });
+});
+
 describe('verification evidence', () => {
   const lines = ['x = 1', 'pid = request.args.get("id")', 'cur.execute("SELECT * FROM t WHERE id = " + pid)', 'SECRET = "abc"'];
   const cand: Candidate = { file: 'a.py', line: 3, cwe: 'CWE-89', title: 't', severity: 'high', source: '', sink: '', description: '', confidence: 0.5, foundBy: 'x', origin: 'discovery' };
@@ -166,9 +177,20 @@ describe('verification evidence', () => {
     expect(enforceCitation(lines, { ...cand, line: 4, cwe: 'CWE-798' }, secret).ok).toBe(true);
   });
 
-  it('drops a confirmation with no path', () => {
+  it('builds the path from the two verified quotes when the verifier left it out', () => {
     const a = parseVerify('{"verdict":"confirmed","sink_line":3,"sink_code":"cur.execute(","source_code":"request.args.get","path":""}', 'CWE-89');
-    expect(enforceCitation(lines, cand, a).reason).toMatch(/path/);
+    const c = enforceCitation(lines, cand, a);
+    expect(c.ok).toBe(true);
+    expect(c.path).toBe('request.args.get (line 2) -> cur.execute( (line 3)');
+    // ...but a missing path never rescues an unverifiable source.
+    const b = parseVerify('{"verdict":"confirmed","sink_line":3,"sink_code":"cur.execute(","source_code":"form.data","path":""}', 'CWE-89');
+    expect(enforceCitation(lines, cand, b).ok).toBe(false);
+  });
+
+  it('accepts a lightly paraphrased source quote', () => {
+    const l2 = ['def h(params):', "    msg = params.get('msg', [''])[0]", '    out.write("<p>" + msg)'];
+    const a = parseVerify(`{"verdict":"confirmed","sink_line":3,"sink_code":"out.write(\\"<p>\\" + msg)","source_code":"params.get('msg', '')[0]","path":"params -> msg -> write"}`, 'CWE-79');
+    expect(enforceCitation(l2, { ...cand, line: 3, cwe: 'CWE-79' }, a).ok).toBe(true);
   });
 
   it('keeps the complete findings from an answer cut off by the output limit', () => {

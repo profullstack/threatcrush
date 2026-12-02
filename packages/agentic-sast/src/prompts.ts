@@ -318,6 +318,8 @@ export function locateFuzzy(lines: readonly string[], quote: string, around: num
 export interface Citation {
   ok: boolean;
   reason: string;
+  /** Set when the verifier gave no path: built from the two verified quotes. */
+  path?: string;
   line?: number;
   sourceLine?: number;
 }
@@ -346,21 +348,25 @@ export function enforceCitation(
   if (!sinkLine) {
     return { ok: false, reason: `sink not found in file near line ${at}: ${a.sinkCode.slice(0, 80) || '(none quoted)'}` };
   }
-  if (!a.path || a.path.length < 5) return { ok: false, reason: 'no source->sink path given' };
+  // The path is the verifier's explanation. When it left it out but both ends
+  // check out against the file, the path is those two verified quotes.
+  const hasPath = a.path && a.path.length >= 5;
+  const sinkQ = unwrapQuote(a.sinkCode).slice(0, 120);
   const intrinsic = isIntrinsic(a.cwe) || isIntrinsic(c.cwe);
   const src = unwrapQuote(a.sourceCode);
   if (!src || NO_SOURCE.test(src)) {
-    if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine };
+    if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine, path: hasPath ? undefined : `${src || 'hardcoded'} -> ${sinkQ} (line ${sinkLine})` };
     return { ok: false, reason: `${a.cwe} needs an attacker source; verifier gave "${src || 'none'}"` };
   }
-  const sourceLine = locate(lines, src, a.sourceLine ?? sinkLine, 100_000);
-  if (!sourceLine && neighbours.some((other) => locate(other, src, 1, 100_000) !== null)) {
+  const sourceLine = locate(lines, src, a.sourceLine ?? sinkLine, 100_000) ?? locateFuzzy(lines, src, a.sourceLine ?? sinkLine, 100_000);
+  const built = (srcAt: string) => (hasPath ? undefined : `${src.slice(0, 120)} (${srcAt}) -> ${sinkQ} (line ${sinkLine})`);
+  if (!sourceLine && neighbours.some((other) => (locate(other, src, 1, 100_000) ?? locateFuzzy(other, src, 1, 100_000)) !== null)) {
     // Interprocedural: the request is read in a caller (e.g. the route) and passed in.
-    return { ok: true, reason: 'cited (source in an importing/imported file)', line: sinkLine };
+    return { ok: true, reason: 'cited (source in an importing/imported file)', line: sinkLine, path: built('caller') };
   }
   if (!sourceLine) {
-    if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine };
+    if (intrinsic) return { ok: true, reason: 'intrinsic defect', line: sinkLine, path: hasPath ? undefined : `${sinkQ} (line ${sinkLine})` };
     return { ok: false, reason: `source not found in file: ${src.slice(0, 80)}` };
   }
-  return { ok: true, reason: 'cited', line: sinkLine, sourceLine };
+  return { ok: true, reason: 'cited', line: sinkLine, sourceLine, path: built(`line ${sourceLine}`) };
 }

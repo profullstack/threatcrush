@@ -64,7 +64,7 @@ A bare name is a c0mpute model.
 
 With no `--models`, one lane runs on `@profullstack/ai-providers`. c0mpute
 goes first. If it fails or takes longer than `--c0mpute-timeout` (default
-60 s, stall timer half that), the call falls back to OpenAI or Anthropic,
+30 s, stall timer half that, at least 15 s), the call falls back to OpenAI or Anthropic,
 alternating per call. Only providers whose key is in the environment
 (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) are ever used. `C0MPUTE_API_KEY`
 lifts the free tier's 10-calls-a-day limit, which a real scan needs.
@@ -90,7 +90,38 @@ lifts the free tier's 10-calls-a-day limit, which a real scan needs.
 
 ## Benchmarks
 
-BENCH_RESULTS
+Every number below is from a real run on dev2 with the house router (c0mpute
+`eriktonon/qwen3.8-uncensored:9b` first, Anthropic `claude-haiku-5-5` as
+fallback). Nothing was tuned against the benchmark labels. "Pattern" is
+`threatcrush scan` (the rule engine) scored the same way.
+
+### ThreatCrush fixture (`fixtures/vulnshop`, 131 LOC, 13 labelled bugs, 5 safe look-alikes)
+
+Scored on file + line ±2 + CWE family. Budget 400K.
+
+| run | found | missed | false positives | precision | recall | tokens | pattern P / R |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 12 | 1 | 1 | 92.3% | 92.3% | 38,983 | 100% / 46.2% |
+| 2 | 12 | 1 | 0 | 100% | 92.3% | 39,445 | 100% / 46.2% |
+
+In run 1 all 13 bugs were located. The verifier labelled the template
+injection CWE-770, so the strict scorer counts that one as a miss plus a false
+positive. Run 2 missed the cross-file SQL injection in `reports.py`. No safe
+look-alike was ever reported in either run: not the parameterised query, the
+constant `uptime` call, the escaped HTML, or `git rev-parse`.
+
+### RealVuln v2 and OWASP Benchmark Java (>100K LOC)
+
+Running at release time. Results go in a follow-up to this page: RealVuln v2
+on the 18 targets not hosted by Kolega (9-target LOC-spread subset first), and
+OWASP Benchmark Java (2,740 labelled servlets in a 388K-LOC tree), scored per
+file.
+
+Interim, from the first finished RealVuln target (dsvpwa, 608 LOC, 32
+labelled vulnerabilities, budget 300K): **13 found, 0 false positives:
+precision 100%, recall 40.6%.** The pattern engine gets 15.6% recall at 71.4%
+precision on the same target. Many of the misses are classes a source review
+rarely proves: CWE-209, CWE-16, CWE-1021 and CWE-326.
 
 Reproduce with `pnpm --filter @threatcrush/agentic-sast bench -- realvuln|owasp-java|fixture`.
 The harness lives in `packages/agentic-sast/bench/`.

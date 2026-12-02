@@ -183,6 +183,8 @@ export interface AgenticReport {
   answered: string[];
   budget: { tokens: number; used: number };
   errors: string[];
+  /** Wall-clock time of the whole scan. */
+  elapsedMs?: number;
 }
 
 export interface AgenticOptions {

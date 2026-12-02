@@ -629,7 +629,7 @@ program
   .option("--sarif <file>", "(--agentic) write SARIF 2.1.0 here (GitHub code scanning)")
   .option("--consensus <rule>", "(--agentic) keep findings confirmed by any model or a majority: any|majority", "any")
   .option("--no-paid-fallback", "(--agentic) never fall back to OpenAI/Anthropic; code goes to c0mpute only")
-  .option("--c0mpute-timeout <seconds>", "(--agentic) per-call c0mpute timeout before the fallback is tried", "60")
+  .option("--c0mpute-timeout <seconds>", "(--agentic) per-call c0mpute timeout before the fallback is tried", "30")
   .option("--concurrency <n>", "(--agentic) model calls in flight per lane", "4")
   .option("--no-variants", "(--agentic) skip the variant hunt")
   .option("--include-tests", "(--agentic) also review test, example and doc files")
@@ -714,7 +714,7 @@ program
         aiUrl: opts.aiUrl,
         // Only an explicit --no-paid-fallback overrides AI_PAID_FALLBACK from the environment.
         paidFallback: opts.paidFallback === false ? false : undefined,
-        c0mputeTimeoutMs: Math.max(5, Number(opts.c0mputeTimeout ?? "60") || 60) * 1000,
+        c0mputeTimeoutMs: Math.max(5, Number(opts.c0mputeTimeout ?? "30") || 30) * 1000,
         consensus: consensus as "any" | "majority",
         concurrency: Math.max(1, Number.parseInt(opts.concurrency ?? "4", 10) || 4),
         exclude: opts.exclude,
