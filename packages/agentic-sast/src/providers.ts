@@ -118,6 +118,9 @@ export function buildLanes(opts: LaneOptions = {}): LaneSetup {
     createAiProviders({
       env,
       paidFallback: paid,
+      // A scan retries busy answers itself (engine backoff). The library's 30 s
+      // park after one 429 left both providers idle for minutes on a big repo.
+      router: { capacityMs: 5_000, capacityMaxMs: 60_000 },
       c0mpute: {
         timeoutMs,
         stallMs: Math.max(15_000, Math.floor(timeoutMs / 2)),

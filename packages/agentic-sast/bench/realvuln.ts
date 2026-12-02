@@ -25,7 +25,7 @@
  * Results go to stdout as a markdown table and to <dir>/results/<name>.json.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { scanPath } from '@threatcrush/scan/node';
@@ -121,6 +121,11 @@ async function runOne(name: string, root: string, truth: GroundTruth[], opts: { 
     budget: { tokens: budgetTokens },
     exclude: opts.exclude,
     concurrency: Number(flag('concurrency') ?? '4'),
+    // BENCH_TRACE=<file>: append every call (phase, provider, error, ms) as JSONL, without code.
+    trace: process.env.BENCH_TRACE
+      ? (phase, lane, _req, res, error) =>
+          appendFileSync(process.env.BENCH_TRACE!, `${JSON.stringify({ t: new Date().toISOString(), phase, lane, provider: res?.provider, model: res?.model, out: res?.outputTokens, error })}\n`)
+      : undefined,
     onProgress: (phase, done, total) => {
       if (Date.now() - lastLog > 60_000 || done === total) {
         lastLog = Date.now();
