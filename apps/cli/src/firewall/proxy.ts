@@ -158,6 +158,8 @@ export function runHttpProxy(port: number, upstream: string, check: Checker, sta
       const headers: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP_HEADERS.has(k) && typeof v === 'string') headers[k] = v;
       if (req.method !== 'POST') {
+        // `upstream` is the operator's own --upstream flag, fixed at startup; no request can change it.
+        // threatcrush-disable-next-line js-ssrf-outbound-request
         const r = await fetch(upstream, { method: req.method, headers });
         res.writeHead(r.status, Object.fromEntries(r.headers));
         if (r.body) for await (const chunk of r.body as unknown as AsyncIterable<Uint8Array>) res.write(chunk);
@@ -178,6 +180,7 @@ export function runHttpProxy(port: number, upstream: string, check: Checker, sta
         return void res.end(JSON.stringify(Array.isArray(parsed) ? replies : replies[0]));
       }
       const body = parsed ? JSON.stringify(Array.isArray(parsed) ? forwards : forwards[0]) : raw;
+      // threatcrush-disable-next-line js-ssrf-outbound-request
       const r = await fetch(upstream, { method: 'POST', headers, body });
       const type = r.headers.get('content-type') ?? '';
       const outHeaders: Record<string, string> = {};
