@@ -28,6 +28,7 @@ import {
 } from "./report";
 import type { PageableIncident } from "./notify";
 import { forensicEvidence, type DetectionEvidence } from "./forensics";
+import { loadFirewallInvestigation, type Investigation } from "@/lib/firewall/investigation";
 import { findSecret } from "./secret-guard";
 import { ipsInText, summarizeBans, type BanAction, type IpBanSummary } from "./bans";
 import { deployKeyOf, describeOrigin, describeOriginsDetailed, detectionSourceIp, isKnownAutomationOrigin, type AddressFacts } from "./origin";
@@ -491,6 +492,14 @@ export async function getIncident(admin: SupabaseClient, p: Principal, orgId: st
     if (error) throw new Error(`incident bans: ${error.message}`);
     bans = summarizeBans(incidentIps, (data ?? []) as BanAction[]);
   }
+  // High-severity firewall blocks get an automatic investigation: attack, exposure or test?
+  let investigation: Investigation | null = null;
+  if (row.source === "firewall" && (row.severity === "high" || row.severity === "critical")) {
+    investigation = await loadFirewallInvestigation(admin, orgId, id).catch((err: Error) => {
+      console.error("[incidents] firewall investigation failed:", err.message);
+      return null;
+    });
+  }
   const nameOf = (id: string | null) => (id ? names.get(id) ?? null : null);
   const memberById = new Map(members.map((m) => [m.user_id, m]));
   const assignees = ((assignedRows.data ?? []) as Array<{ user_id: string; assigned_at: string }>).map((a) => ({
@@ -505,6 +514,7 @@ export async function getIncident(admin: SupabaseClient, p: Principal, orgId: st
     forensics,
     ip_context: ipContext,
     bans,
+    investigation,
     resolution_actor_name: nameOf(row.resolution?.actor_user_id ?? null),
     members,
     fix_events: fixEvents.data ?? [],

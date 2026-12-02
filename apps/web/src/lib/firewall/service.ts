@@ -199,7 +199,16 @@ export async function runFirewallCheck(
 
 /** Findings without anything that came from the payload (they never carry values anyway). */
 const safeFindings = (findings: Finding[]) =>
-  findings.slice(0, 100).map((f) => ({ rule_id: f.rule_id, category: f.category, action: f.action, reason: f.reason.slice(0, 300), path: f.path?.slice(0, 200), type: f.type }));
+  findings.slice(0, 100).map((f) => ({
+    rule_id: f.rule_id,
+    category: f.category,
+    action: f.action,
+    reason: f.reason.slice(0, 300),
+    path: f.path?.slice(0, 200),
+    type: f.type,
+    ...(f.fingerprint ? { fingerprint: f.fingerprint } : {}),
+    ...(f.test_value ? { test_value: true } : {}),
+  }));
 
 /** The log row, the bill, and for a block the incident and the webhook. Runs after the response. */
 export async function recordCheck(

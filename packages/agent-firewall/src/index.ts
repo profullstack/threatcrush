@@ -8,7 +8,7 @@
  *   );
  *   // r.verdict: allow | flag | redact | block; r.redacted when "redact"
  */
-export { checkPayload, createFirewall, effectiveAction, InputError, mergeVerdicts, parseCheckInput, policyApplies, redactSpans, verdictCacheKey } from './engine';
+export { checkPayload, createFirewall, effectiveAction, InputError, mergeVerdicts, parseCheckInput, policyApplies, redactSpans, secretHints, verdictCacheKey } from './engine';
 export type { FirewallOptions } from './engine';
 export { LruVerdictCache } from './cache';
 export { buildJudgePrompt, createAiJudge, parseJudgeObject } from './judge';

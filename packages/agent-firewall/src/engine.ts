@@ -16,6 +16,24 @@ import { BUILTIN_RULES, isDeleteTool, MASS_EMAIL_THRESHOLD, matchString, recipie
 import type { CheckInput, CheckResult, Direction, Finding, Judge, JudgeAnswer, Policy, RuleAction, Verdict, VerdictCache } from './types';
 import { globMatch, mapStrings, stableStringify, walkEntries, walkStrings } from './walk';
 
+/** Below this length a value's hash could be reversed by guessing, so it gets no fingerprint. */
+const MIN_FINGERPRINT_LENGTH = 16;
+
+/**
+ * Markers of documentation and test credentials, including near-copies of
+ * AWS's published example key pair (testers change a character so the exact
+ * placeholder, which is exempt, still trips the rule).
+ */
+const TEST_VALUE = /EXAMPL|SAMPLE|DUMMY|FAKE|TEST|PLACEHOLDER|CHANGEME|REPLACE_?ME|YOUR_?|X{6,}|0{10,}|IOSFODNN7|wJalrXUtnFEMI/i;
+
+/** Investigation hints for a matched secret. Neither carries the value. */
+export function secretHints(value: string): Pick<Finding, 'fingerprint' | 'test_value'> {
+  const out: Pick<Finding, 'fingerprint' | 'test_value'> = {};
+  if (value.length >= MIN_FINGERPRINT_LENGTH) out.fingerprint = createHash('sha256').update(value).digest('hex').slice(0, 12);
+  if (TEST_VALUE.test(value)) out.test_value = true;
+  return out;
+}
+
 const RANK: Record<Verdict, number> = { allow: 0, flag: 1, redact: 2, block: 3 };
 
 /** The strongest of a set of verdicts. */
@@ -150,7 +168,9 @@ export async function checkPayload(input: CheckInput, opts: FirewallOptions = {}
     const matches: Match[] = matchString(slice, active);
     for (const m of matches) {
       const action = actions.get(m.rule_id)!;
-      findings.push({ rule_id: m.rule_id, category: m.category, action, reason: `${m.reason} at ${path}`, path, type: m.type });
+      const finding: Finding = { rule_id: m.rule_id, category: m.category, action, reason: `${m.reason} at ${path}`, path, type: m.type };
+      if (m.category === 'secret') Object.assign(finding, secretHints(slice.slice(m.start, m.end)));
+      findings.push(finding);
       if (action === 'redact') addSpan(path, { start: m.start, end: m.end, type: m.type });
     }
     for (const { p, re } of compiled) {

@@ -49,6 +49,18 @@ export interface Finding {
   path?: string;
   /** Placeholder type used when redacting, e.g. "aws_key". */
   type?: string;
+  /**
+   * Secrets only: the first 12 hex characters of the SHA-256 of the matched
+   * value, so the same credential can be correlated across events without
+   * storing it. Not set for short values, where a hash could be brute-forced.
+   */
+  fingerprint?: string;
+  /**
+   * Secrets only: the value looks like documentation or test material (an
+   * "EXAMPLE"/"TEST"/"DUMMY" marker, or a near-copy of a published example
+   * key). A hint for investigation; it never changes the verdict.
+   */
+  test_value?: boolean;
 }
 
 export interface CheckResult {

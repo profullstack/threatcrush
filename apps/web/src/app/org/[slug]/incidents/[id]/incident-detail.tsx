@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { forensicEvidence } from "@/lib/incidents/forensics";
 import type { BanState, IpBanSummary } from "@/lib/incidents/bans";
+import type { Investigation } from "@/lib/firewall/investigation";
 import { useCallback, useEffect, useState } from "react";
 import { authHeaders } from "@/lib/auth-client";
 import { Centered, SeverityBadge, Shell, STATUS_CLS, useOrg, when } from "../shared";
@@ -39,6 +40,7 @@ interface Detail {
   forensics?: ReturnType<typeof forensicEvidence>[];
   ip_context?: { source_ip: string; recent_events: Array<Record<string, unknown>>; ban_history: Array<Record<string, unknown>> } | null;
   bans?: IpBanSummary[];
+  investigation?: Investigation | null;
   resolution_actor_name?: string | null;
   role: "read" | "write" | "admin";
   members: Array<{ user_id: string; name: string; email: string | null }>;
@@ -176,6 +178,76 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-400">{title}</h2>
       {children}
     </section>
+  );
+}
+
+const INVESTIGATION_LABEL: Record<Investigation["classification"], { text: string; cls: string }> = {
+  likely_attack: { text: "Likely attack", cls: "border-red-500/50 text-red-300" },
+  likely_exposure: { text: "Likely key exposure", cls: "border-amber-500/50 text-amber-200" },
+  likely_test: { text: "Likely a test", cls: "border-sky-500/50 text-sky-200" },
+  needs_review: { text: "Needs review", cls: "border-zinc-600 text-zinc-200" },
+};
+const SIGNAL_CLS: Record<Investigation["signals"][number]["kind"], string> = {
+  attack: "text-red-400", exposure: "text-amber-300", test: "text-sky-300", context: "text-zinc-500",
+};
+
+function InvestigationView({ inv, slug }: { inv: Investigation; slug: string }) {
+  const label = INVESTIGATION_LABEL[inv.classification];
+  const f = inv.facts;
+  const fact = (k: string, v: string | null) => v ? <><dt className="text-zinc-500">{k}</dt><dd className="min-w-0 break-all font-mono text-zinc-200">{v}</dd></> : null;
+  const events = (rows: Array<{ at: string; direction: string; tool: string; verdict: string; rule_ids: string[]; mark?: string }>) => (
+    <ul className="space-y-1 text-xs">
+      {rows.map((e, i) => (
+        <li key={`${e.at}-${i}`} className="flex flex-wrap gap-x-2 text-zinc-400">
+          <span className="text-zinc-500">{when(e.at)}</span>
+          <span>{e.direction}</span>
+          <span className="font-mono text-zinc-200">{e.tool}</span>
+          <span className={e.verdict === "block" ? "text-red-400" : e.verdict === "redact" ? "text-amber-300" : e.verdict === "flag" ? "text-yellow-300" : "text-zinc-500"}>{e.verdict}</span>
+          {e.rule_ids.length > 0 && <span className="font-mono text-zinc-500">{e.rule_ids.join(", ")}</span>}
+          {e.mark && <span className="text-zinc-300">{e.mark}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className={`rounded border px-2 py-0.5 font-semibold ${label.cls}`}>{label.text}</span>
+        <span className="text-zinc-500">from the firewall event log · payload values are never stored</span>
+      </div>
+      <p className="mt-3 text-sm text-zinc-200">{inv.headline}</p>
+      <h3 className="mb-2 mt-4 text-sm font-medium text-white">Why</h3>
+      <ul className="space-y-1.5 text-sm">
+        {inv.signals.map((s, i) => (
+          <li key={i} className="flex gap-2"><span className={`shrink-0 text-xs uppercase ${SIGNAL_CLS[s.kind]}`}>{s.kind}</span><span className="text-zinc-300">{s.text}</span></li>
+        ))}
+      </ul>
+      <h3 className="mb-2 mt-4 text-sm font-medium text-white">What was blocked</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+        {fact("Direction", f.direction === "call" ? "call (outbound arguments)" : "result (returned by the tool)")}
+        {fact("Tool", f.tool)}
+        {fact("Where", f.paths.join(", ") || null)}
+        {fact("Rules", f.rule_ids.join(", "))}
+        {fact("Source", f.source)}
+        {fact("Owner", f.owner)}
+        {fact("Session", f.session)}
+        {fact("Agent", f.agent)}
+      </dl>
+      {inv.session_events.length > 1 && <>
+        <h3 className="mb-2 mt-4 text-sm font-medium text-white">Session activity ({inv.session_events.length})</h3>
+        {events(inv.session_events.map((e) => ({ ...e, mark: e.same_incident ? "← this incident" : undefined })))}
+      </>}
+      {inv.nearby_events.length > 0 && <>
+        <h3 className="mb-2 mt-4 text-sm font-medium text-white">Same owner, other sessions, ±10 min</h3>
+        {events(inv.nearby_events.map((e) => ({ ...e, mark: e.session ? `session ${e.session}` : undefined })))}
+      </>}
+      <h3 className="mb-2 mt-4 text-sm font-medium text-white">Next steps</h3>
+      <ol className="list-decimal space-y-1 pl-5 text-sm text-zinc-300">{inv.next_steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+      <p className="mt-3 text-xs text-zinc-500">
+        Ranked from where the match was, which way it moved, the session&apos;s history and one-way fingerprints of the value. It never changes severity or status.{" "}
+        <Link href={`/org/${slug}/firewall`} className="text-zinc-300 hover:underline">Firewall event log</Link>
+      </p>
+    </>
   );
 }
 
@@ -434,6 +506,8 @@ export default function IncidentDetail({ slug, incidentId }: { slug: string; inc
         </ul>
         <p className="mt-3 text-xs text-zinc-500">Blocks are applied by the ThreatCrush daemon on this server and escalate on repeat offences. An expired ban means the address is no longer blocked; the incident stays open until someone records a resolution.</p>
       </Section>}
+
+      {data.investigation && <Section title="Investigation"><InvestigationView inv={data.investigation} slug={slug} /></Section>}
 
       {inc.triage && <Section title="Automatic triage">
         <div className="flex flex-wrap items-center gap-2 text-sm">
