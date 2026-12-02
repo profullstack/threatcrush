@@ -454,6 +454,7 @@ export async function runAgenticScan(root: string, opts: AgenticOptions): Promis
         if (!CWE[a.cwe] && CWE[c.cwe]) a.cwe = c.cwe;
         const cite = enforceCitation(lines, c, a, neighboursOf(c.file).map(linesOf));
         if (cite.ok) {
+          if (cite.path) a.path = cite.path;
           line ??= cite.line;
           sourceLine ??= cite.sourceLine;
           answers.push(a);
