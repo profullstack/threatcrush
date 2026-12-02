@@ -66,6 +66,10 @@ const RATE_RULES: RateRule[] = [
   { prefix: "/api/v1/labels/query", limit: 60, windowMs: 60_000 },
   { prefix: "/api/v1/labels/negate", limit: 20, windowMs: 60_000 },
   { prefix: "/api/v1/labels/", limit: 120, windowMs: 60_000 },
+  // Agent firewall checks: one per agent tool call and one per result, from a
+  // few platform servers. Every call needs a key; the per-org allowance and
+  // billing live in lib/firewall.
+  { prefix: "/api/v1/firewall/check", limit: 6000, windowMs: 60_000 },
   { prefix: "/api/", limit: 300, windowMs: 60_000 },
 ];
 

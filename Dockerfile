@@ -29,6 +29,7 @@ COPY apps/sdk/package.json apps/sdk/
 # Internal packages and modules are workspace members too. Without their
 # manifests here, pnpm never installs their own dependencies (`yaml` for
 # @threatcrush/scan), and the web build fails with "Can't resolve 'yaml'".
+COPY packages/agent-firewall/package.json packages/agent-firewall/
 COPY packages/attack-map/package.json packages/attack-map/
 COPY packages/av/package.json packages/av/
 COPY packages/event-detail/package.json packages/event-detail/

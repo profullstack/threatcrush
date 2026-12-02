@@ -147,6 +147,92 @@ paths:
         '409':
           description: Duplicate version
 
+  /api/v1/firewall/check:
+    post:
+      summary: Agent firewall check of one AI agent tool call or tool result
+      description: >
+        Deterministic checks (secrets, PII with Luhn/IBAN checks, prompt-injection markers,
+        destructive commands, mass email) plus the org's policies (plain English judged by a
+        model only when the deterministic checks pass, regex, built-in overrides). Every check
+        is logged; a block raises an incident (one per rule per session per 10 minutes) and
+        fires firewall.blocked webhooks. Auth: a tc_agent_ key (Bearer or X-API-Key), a
+        session token, or an OAuth access token. A platform keeps one key and passes each end
+        user as context.owner.
+      operationId: firewallCheck
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [direction, tool, payload]
+              properties:
+                direction: { type: string, enum: [call, result] }
+                tool: { type: string, example: github.create_issue }
+                payload: { description: Tool arguments (call) or tool result (result), any JSON }
+                context:
+                  type: object
+                  properties:
+                    owner: { type: string, description: Who the agent acts for (for example a CoinPay sub) }
+                    session: { type: string }
+                    source: { type: string, example: c0mpute }
+                    agent: { type: string }
+                org_id: { type: string, format: uuid, description: Session tokens only; a key acts in its own org }
+      responses:
+        '200':
+          description: Verdict
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verdict: { type: string, enum: [allow, flag, redact, block] }
+                  reasons: { type: array, items: { type: string } }
+                  rule_ids: { type: array, items: { type: string } }
+                  redacted: { description: "The payload with matches replaced by [REDACTED:type] when verdict is redact, else null", nullable: true }
+                  latency_ms: { type: integer }
+                  event_id: { type: string, format: uuid }
+        '400': { description: Invalid body }
+        '401': { description: Missing or invalid credential }
+        '402': { description: Free allowance used and no credit balance }
+        '403': { description: Key belongs to another org, or role too low }
+        '429': { description: Rate limited }
+
+  /api/v1/firewall/policies:
+    get:
+      summary: The org's agent firewall policies and the built-in rules
+      operationId: firewallPolicies
+      responses:
+        '200': { description: "{ policies, builtin_rules }" }
+    post:
+      summary: Add a policy (kind natural | pattern | builtin)
+      operationId: firewallPolicyCreate
+      responses:
+        '201': { description: "{ policy }" }
+
+  /api/v1/firewall/policies/{id}:
+    patch:
+      summary: Change a policy
+      operationId: firewallPolicyUpdate
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "{ policy }" }
+    delete:
+      summary: Remove a policy
+      operationId: firewallPolicyDelete
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "{ deleted }" }
+
+  /api/v1/firewall/events:
+    get:
+      summary: Agent firewall audit log, newest first (filters verdict, tool, owner, session, since, limit)
+      operationId: firewallEvents
+      responses:
+        '200': { description: "{ events }" }
+
   /blog/rss.xml:
     get:
       summary: Blog RSS feed

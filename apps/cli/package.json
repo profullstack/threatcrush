@@ -54,6 +54,7 @@
     "ora": "^9.4.1"
   },
   "devDependencies": {
+    "@threatcrush/agent-firewall": "workspace:*",
     "@threatcrush/attack-map": "workspace:*",
     "@threatcrush/av": "workspace:*",
     "@threatcrush/event-detail": "workspace:*",

@@ -52,7 +52,7 @@ describe("/api/mcp", () => {
     expect(byName.findings_list).toMatchObject({ readOnlyHint: true });
     expect(byName.findings_triage).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(byName.webhooks_delete).toMatchObject({ readOnlyHint: false, destructiveHint: true });
-    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["av_hash_lookup", "reputation_lookup", "reputation_bulk", "redeem_credit_code", "list_invites", "create_invite", "findings_list", "findings_get", "findings_triage", "incidents_list", "incidents_get", "incidents_update", "incidents_raise", "webhooks_list", "webhooks_create", "webhooks_update", "webhooks_delete", "webhooks_test", "webhooks_rotate_secret", "webhooks_deliveries"]);
+    expect(list.result.tools.map((t: { name: string }) => t.name)).toEqual(["av_hash_lookup", "reputation_lookup", "reputation_bulk", "redeem_credit_code", "list_invites", "create_invite", "findings_list", "findings_get", "findings_triage", "incidents_list", "incidents_get", "incidents_update", "incidents_raise", "firewall_check", "firewall_events", "firewall_policies_list", "firewall_policies_create", "firewall_policies_update", "firewall_policies_delete", "webhooks_list", "webhooks_create", "webhooks_update", "webhooks_delete", "webhooks_test", "webhooks_rotate_secret", "webhooks_deliveries"]);
   });
 
   it("av_hash_lookup answers without a key", async () => {

@@ -44,7 +44,7 @@ const TABS = [
   { key: "resolved", label: "Resolved" },
   { key: "all", label: "All" },
 ];
-const SOURCE_LABEL: Record<string, string> = { investigate: "investigate", watchdog: "watchdog", daemon: "daemon", manual: "manual" };
+const SOURCE_LABEL: Record<string, string> = { investigate: "investigate", watchdog: "watchdog", daemon: "daemon", manual: "manual", firewall: "agent firewall" };
 const FIX_LABEL: Record<string, string> = { unassigned: "Unassigned", assigned: "Assigned", in_progress: "In progress", blocked: "Blocked", pr_open: "PR open", testing: "Testing", tested: "Tested", fixed: "Fixed", false_positive: "False positive" };
 const TEST_LABEL: Record<string, string> = { not_run: "not run", running: "running", passed: "passed", failed: "failed", skipped: "skipped" };
 const TRIAGE_LABEL: Record<string, string> = {

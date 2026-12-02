@@ -1,0 +1,38 @@
+{
+  "name": "@threatcrush/agent-firewall",
+  "version": "0.1.0",
+  "description": "ThreatCrush agent firewall: inspect AI agent tool calls and tool results for secrets, PII, prompt injection and destructive actions, judge plain-English policies, and allow, flag, redact or block.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "^0.3.3"
+  },
+  "devDependencies": {
+    "@threatcrush/scan": "workspace:*",
+    "@types/node": "^26.6.5",
+    "tsup": "^9.0.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.5"
+  },
+  "keywords": ["ai-agent", "firewall", "mcp", "prompt-injection", "dlp", "redaction", "security"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/profullstack/threatcrush.git",
+    "directory": "packages/agent-firewall"
+  },
+  "homepage": "https://github.com/profullstack/threatcrush/tree/master/packages/agent-firewall"
+}

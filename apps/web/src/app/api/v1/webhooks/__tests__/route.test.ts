@@ -54,7 +54,7 @@ describe("/api/v1/webhooks", () => {
   it("lists the event types, creates an endpoint owned by the org and returns its secret once", async () => {
     principal = agent("admin");
     const list = await (await GET(req(""))).json();
-    expect(list).toEqual({ endpoints: [], event_types: ["detection.created", "findings.raised", "reputation.changed"] });
+    expect(list).toEqual({ endpoints: [], event_types: ["detection.created", "findings.raised", "reputation.changed", "firewall.blocked"] });
 
     const res = await POST(req("", { method: "POST", body: JSON.stringify({ url: "https://hooks.example.com/tc", events: ["findings.*"] }) }));
     expect(res.status).toBe(201);

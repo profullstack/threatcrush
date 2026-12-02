@@ -185,6 +185,9 @@ function main() {
     'packages/attack-map/package.json',
     // CrushAV engine, bundled into the CLI and the desktop app.
     'packages/av/package.json',
+    // Agent firewall engine: bundled into the CLI, imported by the web app,
+    // and published on its own (npm-publish.yml).
+    'packages/agent-firewall/package.json',
     'apps/desktop/package.json',
     'apps/mobile/package.json',
     'apps/extension/package.json',
