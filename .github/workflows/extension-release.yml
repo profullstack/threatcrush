@@ -54,11 +54,9 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # No secrets: the extension signs in with OAuth against threatcrush.com.
       - name: Build
         if: steps.v.outputs.exists == 'false'
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @profullstack/threatcrush-extension build

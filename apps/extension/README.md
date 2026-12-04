@@ -92,7 +92,7 @@ Safari's `webRequest` support is limited, so header checks may show Unknown ther
 
 ## Account features
 
-The **Account** tab signs in with Supabase and shows your organization's detections. The build reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (and `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`) from the environment or `apps/.env*`. Without the Supabase values, sign-in reports that it isn't configured; page checks still work.
+The **Account** tab has one button, **Sign in with ThreatCrush**: OAuth 2.1 against threatcrush.com (authorization code + PKCE, `src/lib/oauth.js`). It opens `threatcrush.com/oauth/authorize` in a tab; you sign in there and allow the extension, the site sends the tab to `/oauth/extension/callback`, and the background worker trades the code for tokens and closes the tab. No password is typed into the extension and the build needs no secrets (only `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`). The grant is the read-only `extension` scope: it works on GET requests only, shows up under Account → Connected apps on the site, and can be disconnected there.
 
 ### Detection alerts
 
@@ -111,7 +111,7 @@ apps/extension/
 ├── src/
 │   ├── manifest.{chrome,firefox,safari}.json
 │   ├── background/       Service worker: account polling, page checks, badge
-│   ├── lib/              API client, Supabase client, page checks, DOM collector
+│   ├── lib/              API client, OAuth sign-in, page checks, DOM collector
 │   ├── popup/            React popup UI (This page / Account)
 │   ├── options/          React options page
 │   └── store/            Zustand stores

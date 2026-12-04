@@ -17,6 +17,9 @@ const NO_STORE = { "cache-control": "no-store" };
  *   POST { …the same params, approve }  with the session as a Bearer header:
  *        issue the code (or access_denied) and return where to send the browser.
  *
+ * An extension-scope access token never reaches the POST: api-auth only
+ * accepts it on GET, so a grant cannot approve further grants.
+ *
  * CSRF: the POST needs the Bearer session from localStorage, which a
  * cross-site form or image cannot attach; the page refuses to be framed
  * (frame-ancestors 'self'), so it cannot be clickjacked either.
@@ -33,6 +36,7 @@ export async function GET(req: NextRequest) {
     {
       client: { name: check.client.client_name, uri: check.client.client_uri },
       redirect_host: new URL(check.redirectUri).host,
+      scope: check.scope,
     },
     { headers: NO_STORE },
   );

@@ -11,6 +11,7 @@
  */
 
 import { scanUrl as apiScanUrl } from '../lib/api.js';
+import { beginSignIn, completeSignIn, isCallbackUrl } from '../lib/oauth.js';
 import { scanTargetUrl } from '../lib/page-checks.js';
 import { checkDetections, registerDetectionAlerts } from './detections.js';
 import { checkTab, registerPageChecks } from './page-checks.js';
@@ -37,9 +38,29 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 /**
+ * "Sign in with ThreatCrush" ends with threatcrush.com sending the sign-in tab
+ * to /oauth/extension/callback?code=…. Registered at start-up so the event
+ * wakes the worker: the popup that started the sign-in closed when the tab
+ * opened, and the worker may have slept while the user signed in.
+ */
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!isCallbackUrl(changeInfo.url)) return;
+  completeSignIn(changeInfo.url, tabId)
+    .then((result) => (result.signedIn ? checkDetections() : null))
+    .catch((err) => console.error('[ThreatCrush] Sign-in failed:', err));
+});
+
+/**
  * Handle messages from popup/options
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'OAUTH_START') {
+    beginSignIn()
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || 'Could not start sign-in.' }));
+    return true;
+  }
+
   if (message.type === 'GET_STATS') {
     checkDetections().then(sendResponse);
     return true; // async response

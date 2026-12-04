@@ -280,3 +280,73 @@ describe("token", () => {
     expect((await res.json()).error).toBe("unsupported_grant_type");
   });
 });
+
+// The browser extension's "Sign in with ThreatCrush".
+describe("extension scope", () => {
+  const EXT = "https://threatcrush.com/oauth/extension/callback";
+  const admin = { from: (x: string) => builder(x) } as never;
+
+  async function authorizeExt(clientId: string, challenge: string, redirect = EXT, scope = "extension") {
+    signedInAs = "user-1";
+    const res = await decide(
+      json("https://threatcrush.com/api/oauth/authorize", {
+        response_type: "code", client_id: clientId, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state: "s", scope, approve: true,
+      }),
+    );
+    return new URL(((await res.json()) as { redirect: string }).redirect);
+  }
+
+  it("advertises both scopes", async () => {
+    expect((await asMeta().json()).scopes_supported).toEqual(["mcp", "extension"]);
+  });
+
+  it("is only issued to our own callback, so another client cannot ask for it", async () => {
+    const { client_id } = await newClient([CLAUDE, EXT]);
+    const back = await authorizeExt(client_id, pkce().challenge, CLAUDE);
+    expect(back.origin + back.pathname).toBe(CLAUDE);
+    expect(back.searchParams.get("error")).toBe("invalid_scope");
+    expect(back.searchParams.get("code")).toBeNull();
+    expect(tables.oauth_codes ?? []).toHaveLength(0);
+  });
+
+  it("refuses unknown scopes and more than one scope", async () => {
+    const { client_id } = await newClient([EXT]);
+    expect((await authorizeExt(client_id, pkce().challenge, EXT, "admin")).searchParams.get("error")).toBe("invalid_scope");
+    expect((await authorizeExt(client_id, pkce().challenge, EXT, "mcp extension")).searchParams.get("error")).toBe("invalid_scope");
+  });
+
+  it("tells the consent page which scope is asked for", async () => {
+    const { client_id } = await newClient([EXT]);
+    const q = `response_type=code&client_id=${client_id}&redirect_uri=${encodeURIComponent(EXT)}&code_challenge=${pkce().challenge}&code_challenge_method=S256&scope=extension`;
+    const info = await (await checkReq(new NextRequest(`https://threatcrush.com/api/oauth/authorize?${q}`))).json();
+    expect(info).toMatchObject({ scope: "extension", redirect_host: "threatcrush.com" });
+  });
+
+  it("issues extension tokens that never resolve as mcp, and mcp tokens that never resolve as extension", async () => {
+    const { client_id } = await newClient([EXT]);
+    const { verifier, challenge } = pkce();
+    const back = await authorizeExt(client_id, challenge);
+    expect(back.origin + back.pathname).toBe(EXT);
+    const res = await token(form({ grant_type: "authorization_code", code: back.searchParams.get("code")!, redirect_uri: EXT, client_id, code_verifier: verifier }));
+    expect(res.status).toBe(200);
+    const t = await res.json();
+    expect(t.scope).toBe("extension");
+    expect(await oauth.resolveAccessToken(admin, t.access_token, "extension")).toMatchObject({ kind: "user", userId: "user-1" });
+    expect(await oauth.resolveAccessToken(admin, t.access_token)).toBeNull();
+    expect(await oauth.resolveAccessToken(admin, t.access_token, "mcp")).toBeNull();
+
+    // A refresh keeps the scope.
+    const r2 = await (await token(form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id }))).json();
+    expect(r2.scope).toBe("extension");
+    expect(await oauth.resolveAccessToken(admin, r2.access_token, "extension")).toMatchObject({ userId: "user-1" });
+    expect(await oauth.resolveAccessToken(admin, r2.access_token)).toBeNull();
+
+    // And the other way round.
+    const mcp = await newClient();
+    const p = pkce();
+    const code = await authorize(mcp.client_id, p.challenge);
+    const m = await (await token(form({ grant_type: "authorization_code", code, redirect_uri: CLAUDE, client_id: mcp.client_id, code_verifier: p.verifier }))).json();
+    expect(m.scope).toBe("mcp");
+    expect(await oauth.resolveAccessToken(admin, m.access_token, "extension")).toBeNull();
+  });
+});
