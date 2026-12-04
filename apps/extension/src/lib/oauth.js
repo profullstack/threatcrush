@@ -175,6 +175,13 @@ export async function completeSignIn(url, tabId) {
   await remove(PENDING_KEY, ERROR_KEY);
   await loadUser().catch(() => null);
   if (tabId != null) await chrome.tabs.remove(tabId).catch(() => {});
+  // Show the result without making the user find the toolbar icon again.
+  // Not every browser lets a worker open the popup; the icon still works.
+  try {
+    await chrome.action?.openPopup?.();
+  } catch {
+    /* no focused window, or the browser wants a click */
+  }
   return { handled: true, signedIn: true };
 }
 
