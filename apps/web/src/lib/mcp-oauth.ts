@@ -12,14 +12,25 @@ import type { Principal } from "./access";
  * `token_endpoint_auth_method: none`).
  *
  * An access token acts as the user who approved it, the same Principal a
- * session token resolves to, but only on /api/mcp: it is resolved by the MCP
- * route, never by access.ts, so no other API accepts it. Tables:
- * supabase/migrations/*_mcp_oauth.sql (hashes only).
+ * session token resolves to. What it reaches depends on its scope:
+ *
+ *   mcp        /api/mcp (and the firewall API) only. Resolved by those routes,
+ *              never by access.ts, so no other API accepts it.
+ *   extension  the ThreatCrush browser extension's sign-in: read-only (GET)
+ *              on the account API, resolved by lib/api-auth.ts. Only issued
+ *              when the redirect lands on our own /oauth/extension/callback,
+ *              so only an extension the user installed (it needs host access
+ *              to this site to read that tab) can collect the code.
+ *
+ * Tables: supabase/migrations/*_mcp_oauth.sql (hashes only).
  */
 
 export const ACCESS_PREFIX = "tc_oat_";
 export const REFRESH_PREFIX = "tc_ort_";
 export const SCOPE = "mcp";
+export const EXTENSION_SCOPE = "extension";
+export const SCOPES = [SCOPE, EXTENSION_SCOPE] as const;
+export type OAuthScope = (typeof SCOPES)[number];
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 90 * 24 * 3600;
 export const CODE_TTL_S = 300;
@@ -30,6 +41,9 @@ const env = (name: string) => process.env[name];
 export function siteOrigin(): string {
   return (env("NEXT_PUBLIC_APP_URL") || "https://threatcrush.com").replace(/\/+$/, "");
 }
+
+/** Where the browser extension's sign-in lands; the only redirect the extension scope is issued to. */
+export const extensionRedirectUri = (origin = siteOrigin()) => `${origin}/oauth/extension/callback`;
 
 export const resourceUrl = (origin = siteOrigin()) => `${origin}/api/mcp`;
 export const resourceMetadataUrl = (origin = siteOrigin()) => `${origin}/.well-known/oauth-protected-resource`;
@@ -52,7 +66,7 @@ export function authorizationServerMetadata(origin = siteOrigin()) {
     token_endpoint: `${origin}/api/oauth/token`,
     registration_endpoint: `${origin}/api/oauth/register`,
     revocation_endpoint: `${origin}/api/oauth/revoke`,
-    scopes_supported: [SCOPE],
+    scopes_supported: [...SCOPES],
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
@@ -244,7 +258,7 @@ export type AuthorizeCheck =
   | { ok: false; error: string; description: string }
   /** The redirect is trusted but the request is bad: send the error back to the client. */
   | { ok: false; redirect: string }
-  | { ok: true; client: OAuthClient; redirectUri: string; challenge: string; state: string | null; resource: string | null };
+  | { ok: true; client: OAuthClient; redirectUri: string; challenge: string; state: string | null; resource: string | null; scope: OAuthScope };
 
 export function errorRedirect(redirectUri: string, error: string, description: string, state: string | null): string {
   const u = new URL(redirectUri);
@@ -267,15 +281,21 @@ export async function checkAuthorize(admin: SupabaseClient, p: AuthorizeParams):
   if (p.response_type !== "code") return back("unsupported_response_type", "response_type must be code");
   if (!isS256Challenge(p.code_challenge)) return back("invalid_request", "PKCE is required: code_challenge (S256)");
   if (p.code_challenge_method !== "S256") return back("invalid_request", "code_challenge_method must be S256");
-  if (typeof p.scope === "string" && p.scope.trim() && !p.scope.split(/\s+/).every((s) => s === SCOPE)) {
-    return back("invalid_scope", `The only scope is ${SCOPE}`);
+  // One scope per grant: mcp (the default) or extension.
+  const asked = typeof p.scope === "string" ? [...new Set(p.scope.split(/\s+/).filter(Boolean))] : [];
+  if (asked.length > 1 || (asked.length === 1 && !(SCOPES as readonly string[]).includes(asked[0]))) {
+    return back("invalid_scope", `scope must be one of: ${SCOPES.join(", ")}`);
+  }
+  const scope = (asked[0] as OAuthScope | undefined) ?? SCOPE;
+  if (scope === EXTENSION_SCOPE && redirectUri !== extensionRedirectUri()) {
+    return back("invalid_scope", `The ${EXTENSION_SCOPE} scope is only issued to ${extensionRedirectUri()}`);
   }
   let resource: string | null = null;
   if (typeof p.resource === "string" && p.resource) {
     if (!resourceMatches(p.resource)) return back("invalid_target", `resource must be ${resourceUrl()}`);
     resource = p.resource;
   }
-  return { ok: true, client, redirectUri, challenge: p.code_challenge, state, resource };
+  return { ok: true, client, redirectUri, challenge: p.code_challenge, state, resource, scope };
 }
 
 /** The MCP resource, with or without a trailing slash or query (the ?login variant). */
@@ -302,7 +322,7 @@ export async function issueCode(
     user_id: userId,
     redirect_uri: check.redirectUri,
     code_challenge: check.challenge,
-    scope: SCOPE,
+    scope: check.scope,
     resource: check.resource,
     expires_at: new Date(Date.now() + CODE_TTL_S * 1000).toISOString(),
   });
@@ -340,12 +360,12 @@ function newPair() {
   };
 }
 
-const respond = (access: string, refresh: string): TokenResponse => ({
+const respond = (access: string, refresh: string, scope: string): TokenResponse => ({
   access_token: access,
   token_type: "Bearer",
   expires_in: ACCESS_TTL_S,
   refresh_token: refresh,
-  scope: SCOPE,
+  scope,
 });
 
 export async function exchangeCode(admin: SupabaseClient, p: Record<string, unknown>): Promise<TokenResponse> {
@@ -379,7 +399,7 @@ export async function exchangeCode(admin: SupabaseClient, p: Record<string, unkn
   });
   if (error) throw new OAuthError("server_error", "Could not issue tokens", 500);
   await admin.from("oauth_clients").update({ last_used_at: new Date().toISOString() }).eq("client_id", row.client_id);
-  return respond(pair.access, pair.refresh);
+  return respond(pair.access, pair.refresh, (row.scope as string | null) ?? SCOPE);
 }
 
 export async function refreshTokens(admin: SupabaseClient, p: Record<string, unknown>): Promise<TokenResponse> {
@@ -388,7 +408,7 @@ export async function refreshTokens(admin: SupabaseClient, p: Record<string, unk
   const oldHash = hashToken(refresh);
   const { data: grant } = await admin
     .from("oauth_tokens")
-    .select("id, client_id")
+    .select("id, client_id, scope")
     .eq("refresh_hash", oldHash)
     .is("revoked_at", null)
     .gt("refresh_expires_at", new Date().toISOString())
@@ -407,7 +427,7 @@ export async function refreshTokens(admin: SupabaseClient, p: Record<string, unk
     .select("id")
     .maybeSingle();
   if (!rotated) throw new OAuthError("invalid_grant", "The refresh token was already used");
-  return respond(pair.access, pair.refresh);
+  return respond(pair.access, pair.refresh, (grant.scope as string | null) ?? SCOPE);
 }
 
 /** RFC 7009: always 200, whether or not the token was known. Ends the whole grant. */
@@ -417,14 +437,20 @@ export async function revokeToken(admin: SupabaseClient, token: string): Promise
   await admin.from("oauth_tokens").update({ revoked_at: new Date().toISOString() }).eq(col, hashToken(token)).is("revoked_at", null);
 }
 
-// ─── Resolving an access token (MCP route only) ───
+// ─── Resolving an access token ───
 
-export async function resolveAccessToken(admin: SupabaseClient, token: string): Promise<Principal | null> {
+/**
+ * The user behind a live access token of exactly this scope, else null. The
+ * MCP and firewall routes ask for `mcp` (the default); lib/api-auth.ts asks
+ * for `extension`. A token never works outside its own scope.
+ */
+export async function resolveAccessToken(admin: SupabaseClient, token: string, scope: OAuthScope = SCOPE): Promise<Principal | null> {
   if (!token.startsWith(ACCESS_PREFIX)) return null;
   const { data: grant } = await admin
     .from("oauth_tokens")
     .select("id, user_id, last_used_at")
     .eq("access_hash", hashToken(token))
+    .eq("scope", scope)
     .is("revoked_at", null)
     .gt("access_expires_at", new Date().toISOString())
     .maybeSingle();

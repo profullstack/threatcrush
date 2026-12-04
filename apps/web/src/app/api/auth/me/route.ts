@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
+import { getRequestUser } from "@/lib/api-auth";
 import { createSupabaseAuthClient, getSupabaseClient, getSupabaseAdmin } from "@/lib/supabase";
 
 /**
@@ -23,7 +24,8 @@ function hasPasswordLogin(user: User): boolean {
 
 export async function GET(req: NextRequest) {
   try {
-    const user = await requestUser(req);
+    // A session, or the browser extension's read-only OAuth token.
+    const user = await getRequestUser(req);
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }

@@ -1,26 +1,33 @@
 /**
  * ThreatCrush API client for browser extension.
  * All data routes through our API — never direct to Supabase/CoinPayPortal.
- * Sign-in itself goes through the Supabase client (store/auth.js); requests
- * here carry that session's access token.
+ * Sign-in is OAuth with threatcrush.com (./oauth.js); requests here carry
+ * that grant's access token, which is read-only (GET) on the account API.
  */
 
-import { supabase } from './supabase.js';
+import { getAccessToken } from './oauth.js';
 
 const API_URL = import.meta.env.VITE_APP_URL || 'https://threatcrush.com';
 
 async function request(path, options = {}) {
-  const token = await getAuthToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
-  };
+  const send = (token) =>
+    fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    });
 
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const token = await getAccessToken();
+  let res = await send(token);
+  // The access token was rejected (revoked, or rotated by another context):
+  // refresh once. A grant that is really over signs the extension out.
+  if (res.status === 401 && token) {
+    const fresh = await getAccessToken({ force: true, stale: token });
+    if (fresh && fresh !== token) res = await send(fresh);
+  }
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ error: res.statusText }));
@@ -30,15 +37,12 @@ async function request(path, options = {}) {
   return res.json();
 }
 
-/** Access token of the signed-in Supabase session, or null. */
-export async function getAuthToken() {
-  if (!supabase) return null;
-  try {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token || null;
-  } catch {
-    return null;
-  }
+/**
+ * Access token of the signed-in account, or null when signed out. Throws when
+ * the token needs a refresh and ThreatCrush cannot be reached.
+ */
+export function getAuthToken() {
+  return getAccessToken();
 }
 
 // ─── Auth ───

@@ -92,13 +92,20 @@ async function setTooltip(state) {
 }
 
 async function runCheck() {
-  if (!(await getAuthToken())) {
+  const previous = (await chrome.storage.local.get(STATE_KEY))[STATE_KEY] || null;
+  let token;
+  try {
+    token = await getAuthToken();
+  } catch {
+    // Signed in, but the token could not be refreshed (offline): keep the last known state.
+    return { ...summary(previous), signedIn: true, error: 'Could not reach ThreatCrush.' };
+  }
+  if (!token) {
     await chrome.storage.local.remove(STATE_KEY);
     await setTooltip(null);
     return summary(null);
   }
 
-  const previous = (await chrome.storage.local.get(STATE_KEY))[STATE_KEY] || null;
   let org;
   let page;
   try {

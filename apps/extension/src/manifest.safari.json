@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ThreatCrush",
-  "version": "0.1.10",
+  "version": "0.2.0",
   "description": "Real-time security monitoring, threat detection, and site scanning from your browser — Safari support coming soon",
   "icons": {
     "16": "icons/icon-16.png",
@@ -34,8 +34,7 @@
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "host_permissions": [
-    "https://threatcrush.com/*",
-    "https://*.supabase.co/*"
+    "https://threatcrush.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"

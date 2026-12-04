@@ -6,7 +6,8 @@ import { authHeaders } from "@/lib/auth-client";
 import { useAuth } from "@/lib/auth-context";
 import { replaceLocation } from "@/lib/navigate";
 
-// The OAuth authorization_endpoint for the MCP server. The session is in
+// The OAuth authorization_endpoint: MCP clients (scope mcp) and the browser
+// extension's "Sign in with ThreatCrush" (scope extension). The session is in
 // localStorage, so this page (not a server redirect) checks sign-in, shows
 // consent, and posts the decision to /api/oauth/authorize with the Bearer
 // session. Query params are read after mount: this page prerenders static.
@@ -14,6 +15,7 @@ import { replaceLocation } from "@/lib/navigate";
 interface Info {
   client: { name: string; uri: string | null };
   redirect_host: string;
+  scope?: "mcp" | "extension";
 }
 
 /**
@@ -98,6 +100,7 @@ export default function AuthorizeClient() {
   };
 
   const name = info?.client.name ?? "An app";
+  const extension = info?.scope === "extension";
 
   return (
     <div className="min-h-screen bg-tc-darker flex items-center justify-center px-4">
@@ -131,20 +134,38 @@ export default function AuthorizeClient() {
                 ) : null}
                 .
               </p>
-              <div className="text-sm text-tc-text-dim">
-                <p className="mb-2">It will be able to, as you, in the organizations you belong to:</p>
-                <ul className="list-disc pl-5 space-y-1">
-                  <li>read your scan, pentest and ai-scan findings and triage them</li>
-                  <li>read, update and raise incidents (raising one pages your team)</li>
-                  <li>look up IP, domain and file-hash reputation</li>
-                  <li>manage webhook endpoints, if you are an org admin</li>
-                  <li>redeem credit codes and create invites</li>
-                </ul>
-              </div>
+              {extension ? (
+                <div className="text-sm text-tc-text-dim">
+                  <p className="mb-2">It will be able to read, as you, in the organizations you belong to:</p>
+                  <ul className="list-disc pl-5 space-y-1">
+                    <li>your profile and the organizations you are in</li>
+                    <li>detections on your servers, to alert you about new ones</li>
+                    <li>your attack map</li>
+                  </ul>
+                  <p className="mt-2">It is read-only: it cannot change anything in your account.</p>
+                </div>
+              ) : (
+                <div className="text-sm text-tc-text-dim">
+                  <p className="mb-2">It will be able to, as you, in the organizations you belong to:</p>
+                  <ul className="list-disc pl-5 space-y-1">
+                    <li>read your scan, pentest and ai-scan findings and triage them</li>
+                    <li>read, update and raise incidents (raising one pages your team)</li>
+                    <li>look up IP, domain and file-hash reputation</li>
+                    <li>manage webhook endpoints, if you are an org admin</li>
+                    <li>redeem credit codes and create invites</li>
+                  </ul>
+                </div>
+              )}
               <p className="text-xs text-tc-text-dim">
-                You will be sent back to <span className="font-mono text-white">{info.redirect_host}</span>. Disconnect it
-                any time under <Link href="/account" className="underline">Account → Connected apps</Link>. Only allow
-                apps you just added yourself.
+                {extension ? (
+                  <>This tab finishes the sign-in and closes. </>
+                ) : (
+                  <>
+                    You will be sent back to <span className="font-mono text-white">{info.redirect_host}</span>.{" "}
+                  </>
+                )}
+                Disconnect it any time under <Link href="/account" className="underline">Account → Connected apps</Link>.
+                Only allow {extension ? "this if you just clicked Sign in in the extension" : "apps you just added yourself"}.
               </p>
               <div className="flex gap-3">
                 <button

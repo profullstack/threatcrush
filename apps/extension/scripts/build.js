@@ -56,6 +56,10 @@ function buildVite() {
   execSync('pnpm vite build', {
     cwd: ROOT_DIR,
     stdio: 'inherit',
+    // vite.config.js names its output folder after BROWSER. Many shells set
+    // BROWSER for other tools (BROWSER=true, BROWSER=firefox): pin it, or the
+    // bundle lands in dist/<that>/ and the zips ship without popup or worker.
+    env: { ...process.env, BROWSER: 'chrome' },
   });
 }
 

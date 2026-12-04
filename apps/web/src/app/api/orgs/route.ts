@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { getRequestUser } from "@/lib/api-auth";
 
 function slugify(name: string): string {
   return name
@@ -65,14 +66,8 @@ export async function POST(req: NextRequest) {
 // GET /api/orgs — List user's organizations
 export async function GET(req: NextRequest) {
   try {
-    const authHeader = req.headers.get("authorization");
-    const token = authHeader?.replace("Bearer ", "");
-
-    if (!token) {
-      return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
-    }
-
-    const { data: { user } } = await getSupabaseAdmin().auth.getUser(token);
+    // A session, or the browser extension's read-only OAuth token.
+    const user = await getRequestUser(req);
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
