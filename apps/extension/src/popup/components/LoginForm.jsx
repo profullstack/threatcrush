@@ -79,7 +79,7 @@ export default function LoginForm() {
 
         <p className="text-xs text-gray-500 text-center">
           {pending
-            ? 'Finish signing in on the threatcrush.com tab, then open this popup again.'
+            ? 'Waiting for you to allow the extension on the threatcrush.com tab. This updates by itself.'
             : 'Opens threatcrush.com in a tab. The extension gets read-only access; your password stays on the site.'}
         </p>
 
