@@ -92,7 +92,9 @@ Safari's `webRequest` support is limited, so header checks may show Unknown ther
 
 ## Account features
 
-The **Account** tab has one button, **Sign in with ThreatCrush**: OAuth 2.1 against threatcrush.com (authorization code + PKCE, `src/lib/oauth.js`). It opens `threatcrush.com/oauth/authorize` in a tab; you sign in there and allow the extension, the site sends the tab to `/oauth/extension/callback`, and the background worker trades the code for tokens and closes the tab. No password is typed into the extension and the build needs no secrets (only `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`). The grant is the read-only `extension` scope: it works on GET requests only, shows up under Account → Connected apps on the site, and can be disconnected there.
+The **Account** tab has two ways to sign in. **Sign in with a CLI code** is the same link login as `threatcrush login` (`src/lib/code-login.js`): the popup shows a short code, a tab opens at `threatcrush.com/cli/login`, and once you check the code matches and approve, the background worker receives a session of its own. The popup can be closed while it waits. Unlike the OAuth grant below this is a full session, as the CLI gets.
+
+The main button is **Sign in with ThreatCrush**: OAuth 2.1 against threatcrush.com (authorization code + PKCE, `src/lib/oauth.js`). It opens `threatcrush.com/oauth/authorize` in a tab; you sign in there and allow the extension, the site sends the tab to `/oauth/extension/callback`, and the background worker trades the code for tokens and closes the tab. No password is typed into the extension and the build needs no secrets (only `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`). The grant is the read-only `extension` scope: it works on GET requests only, shows up under Account → Connected apps on the site, and can be disconnected there.
 
 ### Detection alerts
 
@@ -111,7 +113,7 @@ apps/extension/
 ├── src/
 │   ├── manifest.{chrome,firefox,safari}.json
 │   ├── background/       Service worker: account polling, page checks, badge
-│   ├── lib/              API client, OAuth sign-in, page checks, DOM collector
+│   ├── lib/              API client, OAuth and CLI-code sign-in, page checks, DOM collector
 │   ├── popup/            React popup UI (This page / Account)
 │   ├── options/          React options page
 │   └── store/            Zustand stores

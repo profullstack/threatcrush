@@ -13,6 +13,10 @@
  *
  * Everything lives in chrome.storage.local so the popup and the background
  * worker share one sign-in. Server side: apps/web/src/lib/mcp-oauth.ts.
+ *
+ * The other way in is a CLI code (lib/code-login.js). It ends in the same
+ * token record with `kind: 'session'`, which is refreshed at /api/auth/refresh
+ * instead of the OAuth token endpoint.
  */
 
 const API_URL = (import.meta.env.VITE_APP_URL || 'https://threatcrush.com').replace(/\/+$/, '');
@@ -182,11 +186,62 @@ export async function completeSignIn(url, tabId) {
 
 function storeTokens(data, clientId) {
   return set(TOKENS_KEY, {
+    kind: 'oauth',
     access_token: data.access_token,
     refresh_token: data.refresh_token,
     expires_at: Date.now() + (Number(data.expires_in) || 3600) * 1000,
     client_id: clientId,
   });
+}
+
+/** `expires_at` from the API is in seconds; ours is in milliseconds. */
+function sessionRecord(session) {
+  return {
+    kind: 'session',
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+    expires_at: session.expires_at ? session.expires_at * 1000 : Date.now() + 3600 * 1000,
+  };
+}
+
+/** Sign in with the session a CLI code was traded for (lib/code-login.js). */
+export async function storeSession(session, user) {
+  await set(TOKENS_KEY, sessionRecord(session));
+  await remove(PENDING_KEY, ERROR_KEY);
+  if (user?.email) await set(USER_KEY, { id: user.id ?? null, email: user.email });
+  else await loadUser().catch(() => null);
+}
+
+/** Trade the refresh token for a new pair. Resolves `{ res, record }`; record is null when refused. */
+async function exchangeRefresh(tokens) {
+  if (tokens.kind === 'session') {
+    const res = await fetch(`${API_URL}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: tokens.refresh_token }),
+    });
+    const { session } = await res.json().catch(() => ({}));
+    return { res, record: res.ok && session?.access_token && session.refresh_token ? sessionRecord(session) : null };
+  }
+  const res = await fetch(`${API_URL}/api/oauth/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return {
+    res,
+    record:
+      res.ok && data.access_token
+        ? {
+            kind: 'oauth',
+            access_token: data.access_token,
+            refresh_token: data.refresh_token,
+            expires_at: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+            client_id: tokens.client_id,
+          }
+        : null,
+  };
 }
 
 export async function isSignedIn() {
@@ -205,15 +260,10 @@ async function refresh(staleAccess) {
     // Someone else refreshed while we waited for the lock.
     if (tokens.access_token !== staleAccess && tokens.expires_at - EXPIRY_SKEW_MS > Date.now()) return tokens.access_token;
 
-    const res = await fetch(`${API_URL}/api/oauth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token, client_id: tokens.client_id }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.access_token) {
-      await storeTokens(data, tokens.client_id);
-      return data.access_token;
+    const { res, record } = await exchangeRefresh(tokens);
+    if (record) {
+      await set(TOKENS_KEY, record);
+      return record.access_token;
     }
     if (res.status === 400 || res.status === 401) {
       // Another context may have rotated it without the lock (no Web Locks).
@@ -271,7 +321,8 @@ export async function signOut() {
   const tokens = await get(TOKENS_KEY);
   await clearSession();
   await remove(ERROR_KEY);
-  if (tokens?.refresh_token) {
+  // Only an OAuth grant has a revocation endpoint; a CLI-code session is just forgotten.
+  if (tokens?.refresh_token && tokens.kind !== 'session') {
     await fetch(`${API_URL}/api/oauth/revoke`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
