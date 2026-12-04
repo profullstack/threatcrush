@@ -56,9 +56,8 @@ jobs:
 
       - name: Build
         if: steps.v.outputs.exists == 'false'
-        env:
-          VITE_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+        # No secrets: sign-in is OAuth 2.1 against threatcrush.com (src/lib/auth.js),
+        # so nothing is baked into the bundle.
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @profullstack/threatcrush-extension build

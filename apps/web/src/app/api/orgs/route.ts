@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase";
+import { ACCESS_PREFIX, READ_SCOPE, resolveAccessToken } from "@/lib/mcp-oauth";
 
 function slugify(name: string): string {
   return name
@@ -72,7 +73,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    const { data: { user } } = await getSupabaseAdmin().auth.getUser(token);
+    // The browser extension signs in with OAuth (scope account:read); everything else is a session.
+    const user = token.startsWith(ACCESS_PREFIX)
+      ? await resolveAccessToken(getSupabaseAdmin(), token, READ_SCOPE).then((p) => (p?.kind === "user" ? { id: p.userId } : null))
+      : (await getSupabaseAdmin().auth.getUser(token)).data.user;
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }

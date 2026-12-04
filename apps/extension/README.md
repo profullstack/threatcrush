@@ -73,6 +73,7 @@ The only exception is the **Scan with ThreatCrush** button. Clicking it sends th
 | `webRequest` | Observe (never block or modify) main-frame response headers | none on its own |
 | `cookies` | Read cookie flags for the site | none on its own |
 | `storage`, `alarms`, `notifications` | Settings, account polling, alerts | none |
+| `identity` | Open the threatcrush.com sign-in window and receive its answer (`launchWebAuthFlow`). No Google account is involved | none |
 | `optional_host_permissions: http://*/*, https://*/*` | Needed for `webRequest` and `cookies` to see a site, and for the per-page badge. **Requested at first use** from the popup's "Enable page checks" button or Options → Page checks, and revocable there | shown only when requested |
 
 Header capture has to be in place before the page loads, which is why the site access is broad rather than per-click: `activeTab` is granted after the page has already loaded, too late to observe its response headers. Without site access, the HTTPS, forms and mixed-content checks still run when you open the popup; headers and cookies show as Unknown. After granting access, reload the page once (the popup offers a button) so its headers are captured.
@@ -92,7 +93,14 @@ Safari's `webRequest` support is limited, so header checks may show Unknown ther
 
 ## Account features
 
-The **Account** tab signs in with Supabase and shows your organization's detections. The build reads `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (and `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`) from the environment or `apps/.env*`. Without the Supabase values, sign-in reports that it isn't configured; page checks still work.
+The **Account** tab shows your organization's detections once you sign in. No password is typed into the extension and no key is baked into the build (`NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`, is the only build setting). Page checks work signed out.
+
+### Sign in
+
+- **Sign in with ThreatCrush**: OAuth 2.1. The extension registers itself (dynamic client registration), then runs the authorization code flow with PKCE S256 through the browser's `identity` API. You sign in at threatcrush.com and approve; the token is granted `account:read`, which reads your organizations, detections, attack map and profile, and cannot change anything or call the MCP tools. It shows under threatcrush.com → Account → Connected apps, where you can disconnect it; signing out in the popup revokes it too.
+- **Sign in with a CLI code**: the same link login as `threatcrush login`. A tab opens at threatcrush.com showing a short code; check it matches the popup and approve. This gives the extension a full session of its own. It is the only option in Safari, which has no `identity` API.
+
+Both run in the background worker (`src/lib/auth.js`), because the popup closes as soon as the sign-in window takes focus. The popup can be closed while a code waits for approval; it finishes in the background. Access tokens last an hour and are refreshed on their own.
 
 ### Detection alerts
 

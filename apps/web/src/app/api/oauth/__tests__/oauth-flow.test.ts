@@ -280,3 +280,89 @@ describe("token", () => {
     expect((await res.json()).error).toBe("unsupported_grant_type");
   });
 });
+
+describe("account:read (the browser extension)", () => {
+  // What chrome.identity.getRedirectURL("oauth") returns: https, so registration takes it as is.
+  const EXT = "https://aliammdpcdlkhiafogababjkgmhdinmm.chromiumapp.org/oauth";
+  const admin = { from: (x: string) => builder(x) } as never;
+  const ask = (clientId: string, challenge: string, scope: string) =>
+    decide(
+      json("https://threatcrush.com/api/oauth/authorize", {
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: EXT,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+        state: "s",
+        scope,
+        approve: true,
+      }),
+    );
+  const call = (method: string, bearer: string) =>
+    new NextRequest("https://threatcrush.com/api/attack-map", { method, headers: { authorization: `Bearer ${bearer}` } });
+
+  it("reads the handlers that opted in, and nothing else: not MCP, not a write", async () => {
+    const { getPrincipal } = await import("@/lib/access");
+    const { client_id } = await newClient([EXT]);
+    const { verifier, challenge } = pkce();
+    signedInAs = "user-1";
+    const code = new URL((await (await ask(client_id, challenge, "account:read")).json()).redirect).searchParams.get("code")!;
+    const t = await (await token(form({ grant_type: "authorization_code", code, redirect_uri: EXT, client_id, code_verifier: verifier }))).json();
+    expect(t.scope).toBe("account:read");
+    signedInAs = null; // from here on only the token can authenticate
+
+    expect(await oauth.resolveAccessToken(admin, t.access_token)).toBeNull();
+    expect(await getPrincipal(call("GET", t.access_token), admin, { oauthRead: true })).toMatchObject({ kind: "user", userId: "user-1" });
+    expect(await getPrincipal(call("GET", t.access_token), admin)).toBeNull();
+    expect(await getPrincipal(call("PATCH", t.access_token), admin, { oauthRead: true })).toBeNull();
+
+    // A refresh keeps the scope it was granted.
+    const r2 = await (await token(form({ grant_type: "refresh_token", refresh_token: t.refresh_token, client_id }))).json();
+    expect(r2.scope).toBe("account:read");
+    expect(await oauth.resolveAccessToken(admin, r2.access_token)).toBeNull();
+    expect(await getPrincipal(call("GET", r2.access_token), admin, { oauthRead: true })).toMatchObject({ userId: "user-1" });
+  });
+
+  it("an mcp token does not read the REST handlers", async () => {
+    const { getPrincipal } = await import("@/lib/access");
+    const { GET: me } = await import("../../auth/me/route");
+    const { client_id } = await newClient();
+    const { verifier, challenge } = pkce();
+    const code = await authorize(client_id, challenge);
+    const t = await (await token(form({ grant_type: "authorization_code", code, redirect_uri: CLAUDE, client_id, code_verifier: verifier }))).json();
+    signedInAs = null;
+    expect(await getPrincipal(call("GET", t.access_token), admin, { oauthRead: true })).toBeNull();
+    tables.user_profiles = [{ id: "user-1", email: "ops@acme.test", current_org_id: "org-9" }];
+    expect((await me(call("GET", t.access_token))).status).toBe(401);
+  });
+
+  it("an account:read token reads who is signed in from /api/auth/me", async () => {
+    const { GET: me } = await import("../../auth/me/route");
+    const { client_id } = await newClient([EXT]);
+    const { verifier, challenge } = pkce();
+    signedInAs = "user-1";
+    const code = new URL((await (await ask(client_id, challenge, "account:read")).json()).redirect).searchParams.get("code")!;
+    const t = await (await token(form({ grant_type: "authorization_code", code, redirect_uri: EXT, client_id, code_verifier: verifier }))).json();
+    signedInAs = null;
+    tables.user_profiles = [{ id: "user-1", email: "ops@acme.test", current_org_id: "org-9" }];
+
+    const res = await me(call("GET", t.access_token));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ profile: { id: "user-1", email: "ops@acme.test", current_org_id: "org-9" } });
+    expect((await me(call("GET", "tc_oat_not-a-real-token"))).status).toBe(401);
+  });
+
+  it("tells the consent page what is asked and refuses scopes it does not know", async () => {
+    const { client_id } = await newClient([EXT]);
+    const { challenge } = pkce();
+    const q = (scope: string) =>
+      new NextRequest(
+        `https://threatcrush.com/api/oauth/authorize?${new URLSearchParams({ response_type: "code", client_id, redirect_uri: EXT, code_challenge: challenge, code_challenge_method: "S256", scope })}`,
+      );
+    expect((await (await checkReq(q("account:read"))).json()).scope).toBe("account:read");
+    expect((await (await checkReq(q("account:read mcp"))).json()).scope).toBe("mcp account:read");
+    const bad = await (await checkReq(q("account:write"))).json();
+    expect(new URL(bad.redirect).searchParams.get("error")).toBe("invalid_scope");
+    expect((await asMeta().json()).scopes_supported).toEqual(["mcp", "account:read"]);
+  });
+});

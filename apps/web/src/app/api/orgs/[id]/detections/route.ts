@@ -12,7 +12,8 @@ export async function GET(
 ) {
   try {
     const { id: orgId } = await params;
-    const access = await requireOrgScope(req, orgId);
+    // The browser extension's alerts: an OAuth token granted account:read may read this.
+    const access = await requireOrgScope(req, orgId, { oauthRead: true });
     if ("error" in access) return access.error;
     const admin = access.admin;
 

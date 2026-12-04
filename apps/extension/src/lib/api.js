@@ -1,26 +1,32 @@
 /**
  * ThreatCrush API client for browser extension.
  * All data routes through our API — never direct to Supabase/CoinPayPortal.
- * Sign-in itself goes through the Supabase client (store/auth.js); requests
- * here carry that session's access token.
+ * Sign-in is lib/auth.js (OAuth 2.1, or a CLI code); requests here carry the
+ * access token it keeps fresh.
  */
 
-import { supabase } from './supabase.js';
+import { APP_URL as API_URL, getAuthToken } from './auth.js';
 
-const API_URL = import.meta.env.VITE_APP_URL || 'https://threatcrush.com';
+export { getAuthToken };
 
 async function request(path, options = {}) {
-  const token = await getAuthToken();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...options.headers,
-  };
+  const send = (token) =>
+    fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    });
 
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const token = await getAuthToken();
+  let res = await send(token);
+  // The token expired early or was rotated elsewhere: refresh once and retry.
+  if (res.status === 401 && token) {
+    const fresh = await getAuthToken({ force: true });
+    if (fresh && fresh !== token) res = await send(fresh);
+  }
 
   if (!res.ok) {
     const error = await res.json().catch(() => ({ error: res.statusText }));
@@ -28,17 +34,6 @@ async function request(path, options = {}) {
   }
 
   return res.json();
-}
-
-/** Access token of the signed-in Supabase session, or null. */
-export async function getAuthToken() {
-  if (!supabase) return null;
-  try {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token || null;
-  } catch {
-    return null;
-  }
 }
 
 // ─── Auth ───

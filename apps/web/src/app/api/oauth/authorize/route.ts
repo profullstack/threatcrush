@@ -33,6 +33,7 @@ export async function GET(req: NextRequest) {
     {
       client: { name: check.client.client_name, uri: check.client.client_uri },
       redirect_host: new URL(check.redirectUri).host,
+      scope: check.scope,
     },
     { headers: NO_STORE },
   );

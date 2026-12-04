@@ -17,7 +17,6 @@
     "package": "node scripts/build.js all"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.118.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "web-ext": "^10.8.0",

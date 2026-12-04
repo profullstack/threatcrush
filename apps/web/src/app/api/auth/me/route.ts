@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { User } from "@supabase/supabase-js";
 import { createSupabaseAuthClient, getSupabaseClient, getSupabaseAdmin } from "@/lib/supabase";
+import { ACCESS_PREFIX, READ_SCOPE, resolveAccessToken } from "@/lib/mcp-oauth";
 
 /**
  * The caller's Supabase user, from the bearer token only. No getSession()
@@ -21,8 +22,29 @@ function hasPasswordLogin(user: User): boolean {
   return user.app_metadata?.provider === "email";
 }
 
+/**
+ * GET with an OAuth access token granted account:read (the browser extension):
+ * who is signed in and which organization they have selected, and no other
+ * column of the profile. PATCH and DELETE stay session-only.
+ */
+async function oauthProfile(token: string) {
+  const admin = getSupabaseAdmin();
+  const p = await resolveAccessToken(admin, token, READ_SCOPE);
+  if (p?.kind !== "user") return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  const { data: profile } = await admin
+    .from("user_profiles")
+    .select("id, email, current_org_id")
+    .eq("id", p.userId)
+    .maybeSingle();
+  if (!profile) return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+  return NextResponse.json({ profile });
+}
+
 export async function GET(req: NextRequest) {
   try {
+    const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+    if (bearer.startsWith(ACCESS_PREFIX)) return await oauthProfile(bearer);
+
     const user = await requestUser(req);
     if (!user) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });

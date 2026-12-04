@@ -52,9 +52,13 @@ export interface OrgScope {
 }
 
 /** The caller's view of an org's servers. 403 when they have none at all. */
-export async function requireOrgScope(req: NextRequest, orgId: string): Promise<OrgScope | { error: NextResponse }> {
+export async function requireOrgScope(
+  req: NextRequest,
+  orgId: string,
+  opts: { oauthRead?: boolean } = {},
+): Promise<OrgScope | { error: NextResponse }> {
   const admin = getSupabaseAdmin();
-  const p = await getPrincipal(req, admin);
+  const p = await getPrincipal(req, admin, opts);
   if (!p) return { error: fail(401, "Not authenticated") };
   const scope = await serverScopeIn(admin, p, orgId);
   if (!scope) return { error: fail(403, "Not a member of this organization") };

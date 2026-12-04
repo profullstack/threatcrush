@@ -14,6 +14,8 @@ import { replaceLocation } from "@/lib/navigate";
 interface Info {
   client: { name: string; uri: string | null };
   redirect_host: string;
+  /** Space-separated: "mcp" (an MCP client), "account:read" (the browser extension), or both. */
+  scope?: string;
 }
 
 /**
@@ -98,6 +100,7 @@ export default function AuthorizeClient() {
   };
 
   const name = info?.client.name ?? "An app";
+  const scopes = (info?.scope || "mcp").split(/\s+/);
 
   return (
     <div className="min-h-screen bg-tc-darker flex items-center justify-center px-4">
@@ -134,11 +137,22 @@ export default function AuthorizeClient() {
               <div className="text-sm text-tc-text-dim">
                 <p className="mb-2">It will be able to, as you, in the organizations you belong to:</p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>read your scan, pentest and ai-scan findings and triage them</li>
-                  <li>read, update and raise incidents (raising one pages your team)</li>
-                  <li>look up IP, domain and file-hash reputation</li>
-                  <li>manage webhook endpoints, if you are an org admin</li>
-                  <li>redeem credit codes and create invites</li>
+                  {scopes.includes("account:read") && (
+                    <>
+                      <li>see which organizations you belong to, and your email</li>
+                      <li>read detections and the attack map for your servers</li>
+                      {!scopes.includes("mcp") && <li>nothing else: it cannot change anything</li>}
+                    </>
+                  )}
+                  {scopes.includes("mcp") && (
+                    <>
+                      <li>read your scan, pentest and ai-scan findings and triage them</li>
+                      <li>read, update and raise incidents (raising one pages your team)</li>
+                      <li>look up IP, domain and file-hash reputation</li>
+                      <li>manage webhook endpoints, if you are an org admin</li>
+                      <li>redeem credit codes and create invites</li>
+                    </>
+                  )}
                 </ul>
               </div>
               <p className="text-xs text-tc-text-dim">

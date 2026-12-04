@@ -11,7 +11,8 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 export async function GET(req: NextRequest) {
   try {
     const admin = getSupabaseAdmin();
-    const p = await getPrincipal(req, admin);
+    // The browser extension's map: an OAuth token granted account:read may read this.
+    const p = await getPrincipal(req, admin, { oauthRead: true });
     if (!p) return unauthorized();
 
     const windowMinutes = parseWindow(req.nextUrl.searchParams.get("window"));

@@ -12,14 +12,27 @@ import type { Principal } from "./access";
  * `token_endpoint_auth_method: none`).
  *
  * An access token acts as the user who approved it, the same Principal a
- * session token resolves to, but only on /api/mcp: it is resolved by the MCP
- * route, never by access.ts, so no other API accepts it. Tables:
+ * session token resolves to, and where it works depends on its scope:
+ *
+ *   mcp           /api/mcp only (and the firewall proxy). The default.
+ *   account:read  the browser extension's sign-in: four GET handlers that opt
+ *                 in by name (organizations, an org's detections, the attack
+ *                 map, the profile). Nothing else, and never a write.
+ *
+ * A token only ever has the scopes its user approved, and neither scope
+ * implies the other: an extension token cannot call MCP tools. Tables:
  * supabase/migrations/*_mcp_oauth.sql (hashes only).
  */
 
 export const ACCESS_PREFIX = "tc_oat_";
 export const REFRESH_PREFIX = "tc_ort_";
 export const SCOPE = "mcp";
+export const READ_SCOPE = "account:read";
+export const SCOPES = [SCOPE, READ_SCOPE];
+
+/** Does the space-separated grant `granted` include `need`? */
+export const hasScope = (granted: unknown, need: string) =>
+  typeof granted === "string" && granted.split(/\s+/).includes(need);
 export const ACCESS_TTL_S = 3600;
 export const REFRESH_TTL_S = 90 * 24 * 3600;
 export const CODE_TTL_S = 300;
@@ -52,7 +65,7 @@ export function authorizationServerMetadata(origin = siteOrigin()) {
     token_endpoint: `${origin}/api/oauth/token`,
     registration_endpoint: `${origin}/api/oauth/register`,
     revocation_endpoint: `${origin}/api/oauth/revoke`,
-    scopes_supported: [SCOPE],
+    scopes_supported: SCOPES,
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
@@ -212,7 +225,7 @@ export async function registerClient(admin: SupabaseClient, body: Record<string,
     token_endpoint_auth_method: "none",
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
-    scope: SCOPE,
+    scope: SCOPES.join(" "),
   };
 }
 
@@ -244,7 +257,7 @@ export type AuthorizeCheck =
   | { ok: false; error: string; description: string }
   /** The redirect is trusted but the request is bad: send the error back to the client. */
   | { ok: false; redirect: string }
-  | { ok: true; client: OAuthClient; redirectUri: string; challenge: string; state: string | null; resource: string | null };
+  | { ok: true; client: OAuthClient; redirectUri: string; challenge: string; state: string | null; resource: string | null; scope: string };
 
 export function errorRedirect(redirectUri: string, error: string, description: string, state: string | null): string {
   const u = new URL(redirectUri);
@@ -267,15 +280,16 @@ export async function checkAuthorize(admin: SupabaseClient, p: AuthorizeParams):
   if (p.response_type !== "code") return back("unsupported_response_type", "response_type must be code");
   if (!isS256Challenge(p.code_challenge)) return back("invalid_request", "PKCE is required: code_challenge (S256)");
   if (p.code_challenge_method !== "S256") return back("invalid_request", "code_challenge_method must be S256");
-  if (typeof p.scope === "string" && p.scope.trim() && !p.scope.split(/\s+/).every((s) => s === SCOPE)) {
-    return back("invalid_scope", `The only scope is ${SCOPE}`);
-  }
+  // No scope asked means mcp, what every MCP client gets. Kept in SCOPES order.
+  const asked = typeof p.scope === "string" ? p.scope.split(/\s+/).filter(Boolean) : [];
+  if (asked.some((s) => !SCOPES.includes(s))) return back("invalid_scope", `Supported scopes: ${SCOPES.join(", ")}`);
+  const scope = asked.length ? SCOPES.filter((s) => asked.includes(s)).join(" ") : SCOPE;
   let resource: string | null = null;
   if (typeof p.resource === "string" && p.resource) {
     if (!resourceMatches(p.resource)) return back("invalid_target", `resource must be ${resourceUrl()}`);
     resource = p.resource;
   }
-  return { ok: true, client, redirectUri, challenge: p.code_challenge, state, resource };
+  return { ok: true, client, redirectUri, challenge: p.code_challenge, state, resource, scope };
 }
 
 /** The MCP resource, with or without a trailing slash or query (the ?login variant). */
@@ -302,7 +316,7 @@ export async function issueCode(
     user_id: userId,
     redirect_uri: check.redirectUri,
     code_challenge: check.challenge,
-    scope: SCOPE,
+    scope: check.scope,
     resource: check.resource,
     expires_at: new Date(Date.now() + CODE_TTL_S * 1000).toISOString(),
   });
@@ -340,12 +354,12 @@ function newPair() {
   };
 }
 
-const respond = (access: string, refresh: string): TokenResponse => ({
+const respond = (access: string, refresh: string, scope: unknown): TokenResponse => ({
   access_token: access,
   token_type: "Bearer",
   expires_in: ACCESS_TTL_S,
   refresh_token: refresh,
-  scope: SCOPE,
+  scope: typeof scope === "string" && scope ? scope : SCOPE,
 });
 
 export async function exchangeCode(admin: SupabaseClient, p: Record<string, unknown>): Promise<TokenResponse> {
@@ -379,7 +393,7 @@ export async function exchangeCode(admin: SupabaseClient, p: Record<string, unkn
   });
   if (error) throw new OAuthError("server_error", "Could not issue tokens", 500);
   await admin.from("oauth_clients").update({ last_used_at: new Date().toISOString() }).eq("client_id", row.client_id);
-  return respond(pair.access, pair.refresh);
+  return respond(pair.access, pair.refresh, row.scope);
 }
 
 export async function refreshTokens(admin: SupabaseClient, p: Record<string, unknown>): Promise<TokenResponse> {
@@ -388,7 +402,7 @@ export async function refreshTokens(admin: SupabaseClient, p: Record<string, unk
   const oldHash = hashToken(refresh);
   const { data: grant } = await admin
     .from("oauth_tokens")
-    .select("id, client_id")
+    .select("id, client_id, scope")
     .eq("refresh_hash", oldHash)
     .is("revoked_at", null)
     .gt("refresh_expires_at", new Date().toISOString())
@@ -407,7 +421,7 @@ export async function refreshTokens(admin: SupabaseClient, p: Record<string, unk
     .select("id")
     .maybeSingle();
   if (!rotated) throw new OAuthError("invalid_grant", "The refresh token was already used");
-  return respond(pair.access, pair.refresh);
+  return respond(pair.access, pair.refresh, grant.scope);
 }
 
 /** RFC 7009: always 200, whether or not the token was known. Ends the whole grant. */
@@ -417,18 +431,23 @@ export async function revokeToken(admin: SupabaseClient, token: string): Promise
   await admin.from("oauth_tokens").update({ revoked_at: new Date().toISOString() }).eq(col, hashToken(token)).is("revoked_at", null);
 }
 
-// ─── Resolving an access token (MCP route only) ───
+// ─── Resolving an access token ───
 
-export async function resolveAccessToken(admin: SupabaseClient, token: string): Promise<Principal | null> {
+/**
+ * The user behind an access token, when its grant includes `need`. The MCP
+ * route asks for mcp (the default); the few REST handlers the extension reads
+ * ask for account:read through getPrincipal's `oauthRead` option.
+ */
+export async function resolveAccessToken(admin: SupabaseClient, token: string, need: string = SCOPE): Promise<Principal | null> {
   if (!token.startsWith(ACCESS_PREFIX)) return null;
   const { data: grant } = await admin
     .from("oauth_tokens")
-    .select("id, user_id, last_used_at")
+    .select("id, user_id, scope, last_used_at")
     .eq("access_hash", hashToken(token))
     .is("revoked_at", null)
     .gt("access_expires_at", new Date().toISOString())
     .maybeSingle();
-  if (!grant) return null;
+  if (!grant || !hasScope(grant.scope, need)) return null;
   // At most one write a minute per grant.
   if (!grant.last_used_at || Date.now() - Date.parse(grant.last_used_at) > 60_000) {
     await admin.from("oauth_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", grant.id);

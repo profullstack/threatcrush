@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { NextRequest } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getAuthenticatedRequestUser } from "@/lib/api-auth";
+import { ACCESS_PREFIX, READ_SCOPE, resolveAccessToken } from "@/lib/mcp-oauth";
 
 /**
  * Who is calling, and what may they do. One place for the rules in
@@ -54,8 +55,20 @@ export function hashSecret(secret: string): string {
 
 // ─── Who is calling ───
 
-export async function getPrincipal(req: NextRequest, admin: SupabaseClient): Promise<Principal | null> {
+/**
+ * `oauthRead`: also accept an OAuth access token granted account:read (the
+ * browser extension). Off unless a handler asks, and GET only, so such a token
+ * reads the handlers that opted in and can never write.
+ */
+export async function getPrincipal(
+  req: NextRequest,
+  admin: SupabaseClient,
+  opts: { oauthRead?: boolean } = {},
+): Promise<Principal | null> {
   const bearer = req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  if (bearer.startsWith(ACCESS_PREFIX)) {
+    return opts.oauthRead && req.method === "GET" ? resolveAccessToken(admin, bearer, READ_SCOPE) : null;
+  }
   if (bearer.startsWith(AGENT_KEY_PREFIX)) {
     const { data: key } = await admin
       .from("agent_keys")
