@@ -3,7 +3,7 @@ import { watch } from 'node:fs';
 import { LogTail } from '../core/log-tail.js';
 import chalk from 'chalk';
 import { formatEvent, logger, banner } from '../core/logger.js';
-import { assessNginxRequest, attackSeverity, autoDetectParser, configureAttackDetection, parseAuthLog, parseNginxLog } from '../core/log-parser.js';
+import { assessNginxRequest, attackSeverity, autoDetectParser, ACCEPTED_LOGIN_LINE, configureAttackDetection, parseAuthLog, parseNginxLog } from '../core/log-parser.js';
 import { loadConfig } from '../core/config.js';
 import { initStateDB, insertEvent } from '../core/state.js';
 import type { ThreatEvent, EventSeverity, EventCategory } from '../types/events.js';
@@ -141,7 +141,7 @@ function processLine(line: string, moduleName: string, category: EventCategory):
     if (/failed password/i.test(authEntry.fields.message)) {
       severity = 'high';
       message = `Failed SSH login for ${authEntry.fields.user || 'unknown'} from ${authEntry.fields.ip || 'unknown'}`;
-    } else if (/accepted/i.test(authEntry.fields.message)) {
+    } else if (ACCEPTED_LOGIN_LINE.test(authEntry.fields.message)) {
       severity = 'info';
       message = `SSH login accepted for ${authEntry.fields.user || 'unknown'}`;
     } else if (/invalid user/i.test(authEntry.fields.message)) {
