@@ -83,6 +83,30 @@ describe('SSH attempts carry the attacker address (dev2, 2026-11-02: "Invalid SS
   });
 });
 
+describe('only a real login is an accepted login (w3bs.germany, 2026-12-07: scanner\'s rejected ssh-rsa key paged as a CRITICAL root login)', () => {
+  const now = new Date('2026-12-07T09:17:48Z');
+
+  it('ignores "PubkeyAcceptedAlgorithms" pre-auth noise', () => {
+    const m = 'userauth_pubkey: signature algorithm ssh-rsa not in PubkeyAcceptedAlgorithms [preauth]';
+    expect(classifySshAuth(parseAuthMessage('sshd-session', m, now))).toBeNull();
+  });
+
+  it('ignores other lines that merely contain the word', () => {
+    for (const m of [
+      'Unable to negotiate with 139.19.117.197 port 42378: no matching host key type found. Their offer: ssh-dss,accepted',
+      'error: kex_exchange_identification: client accepted no algorithms',
+    ]) expect(classifySshAuth(parseAuthMessage('sshd-session', m, now))?.message ?? '').not.toMatch(/login accepted/);
+  });
+
+  it('still reports a real accepted login with its user and address', () => {
+    const verdict = classifySshAuth(parseAuthMessage('sshd-session', 'Accepted publickey for anthony from 23.95.228.174 port 49434 ssh2: ED25519 SHA256:uf7RDRMUASqMTKJnzMK2CE8AxXjiAieFzAi1aj3z1qM', now));
+    expect(verdict?.message).toBe('SSH login accepted for anthony');
+    expect(verdict?.source_ip).toBe('23.95.228.174');
+    const pw = classifySshAuth(parseAuthMessage('sshd', 'Accepted password for root from 203.0.113.9 port 22 ssh2', now));
+    expect(pw?.message).toBe('SSH login accepted for root');
+  });
+});
+
 describe('parseNginxLog', () => {
   const combined =
     '45.33.22.11 - - [25/Sep/2026:09:19:29 +0000] "GET /ring/dnin/previous HTTP/1.1" 402 614 "-" "Mozilla/5.0"';

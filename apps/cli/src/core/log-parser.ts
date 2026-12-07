@@ -146,6 +146,9 @@ export function parseAuthMessage(process: string, message: string, timestamp: Da
   };
 }
 
+/** sshd's successful-login message, and nothing that merely contains the word. */
+export const ACCEPTED_LOGIN_LINE = /\bAccepted \S+ for \S+ from \S+/;
+
 /** What an SSH auth message means to the rules: its severity, wording and address. */
 export interface SshAuthVerdict {
   severity: EventSeverity;
@@ -229,7 +232,11 @@ export function classifySshAuth(entry: AuthLogEntry): SshAuthVerdict | null {
       ...(user ? { details: { user } } : {}),
     };
   }
-  if (/accepted/i.test(message)) {
+  // Only sshd's success line ("Accepted publickey for U from IP port N ...").
+  // A bare /accepted/i also matched pre-auth noise such as "userauth_pubkey:
+  // signature algorithm ssh-rsa not in PubkeyAcceptedAlgorithms [preauth]" from
+  // a scanner, and reported it as a CRITICAL accepted login.
+  if (ACCEPTED_LOGIN_LINE.test(message)) {
     const login = parseAcceptedLogin(message);
     const sourceIp = ip ?? (login && isIP(login.ip) ? login.ip : undefined);
     return {
