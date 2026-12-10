@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 import { isIP } from 'node:net';
 
 /** Runs `nft <args>`, optionally feeding a ruleset on stdin (for `nft -f -`). */
@@ -30,7 +31,33 @@ export interface TorExitBlockOptions {
   runNft?: NftRunner;
   log?: (line: string) => void;
   intervalMs?: number;
+  /** Fixed port, for tests. By default the ports come from sshd_config. */
   sshPort?: number;
+}
+
+/**
+ * Every port sshd is configured for, plus 22. sshd is frequently moved off 22
+ * (our own fleet runs 2202), and a block on 22 alone then guards nothing.
+ */
+export function sshPorts(dir = '/etc/ssh'): number[] {
+  const ports = new Set([22]);
+  const read = (path: string): void => {
+    try {
+      for (const m of readFileSync(path, 'utf8').matchAll(/^[ \t]*Port[ \t=]+(\d{1,5})\b/gim)) {
+        const port = Number(m[1]);
+        if (port > 0 && port < 65_536) ports.add(port);
+      }
+    } catch {
+      /* unreadable or absent */
+    }
+  };
+  read(`${dir}/sshd_config`);
+  try {
+    for (const f of readdirSync(`${dir}/sshd_config.d`)) if (f.endsWith('.conf')) read(`${dir}/sshd_config.d/${f}`);
+  } catch {
+    /* no drop-in directory */
+  }
+  return [...ports].sort((a, b) => a - b);
 }
 
 /**
@@ -44,7 +71,7 @@ export interface TorExitBlockOptions {
  * each time, so every address is unseen on its first and only login. The dev2
  * intrusion of 2026-11-20 walked straight through ~12 exits that way. The only
  * real defence is to refuse every exit before it can connect. Nobody we operate
- * for logs in over Tor, so blocking the entire exit list on tcp/22 is safe.
+ * for logs in over Tor, so blocking the entire exit list on the SSH ports is safe.
  */
 export class TorExitBlockEnforcer {
   private timer: NodeJS.Timeout | null = null;
@@ -54,13 +81,14 @@ export class TorExitBlockEnforcer {
   private readonly runNft: NftRunner;
   private readonly log: (line: string) => void;
   private readonly intervalMs: number;
-  private readonly sshPort: number;
+  private readonly ports: () => number[];
 
   constructor(private opts: TorExitBlockOptions) {
     this.runNft = opts.runNft ?? defaultNftRunner();
     this.log = opts.log ?? (() => {});
     this.intervalMs = Math.max(60_000, opts.intervalMs ?? 3_600_000);
-    this.sshPort = opts.sshPort ?? 22;
+    const fixed = opts.sshPort;
+    this.ports = fixed === undefined ? () => sshPorts() : () => [fixed];
   }
 
   start(): void {
@@ -88,7 +116,7 @@ export class TorExitBlockEnforcer {
     try {
       await this.apply(ipv4);
       if (!this.applied) {
-        this.log(`[tor] proactively blocking ${ipv4.length} Tor exits on tcp/${this.sshPort} (table inet ${TOR_NFT_TABLE})`);
+        this.log(`[tor] proactively blocking ${ipv4.length} Tor exits on tcp/${this.ports().join(',')} (table inet ${TOR_NFT_TABLE})`);
       }
       this.applied = true;
     } catch (err) {
@@ -106,12 +134,15 @@ export class TorExitBlockEnforcer {
   /** One atomic `nft -f -` transaction: declare the table, then load the set. */
   private async apply(ipv4: string[]): Promise<void> {
     const t = TOR_NFT_TABLE;
+    // Re-read each sync, so moving sshd is picked up without a restart.
+    const ports = this.ports();
+    const dport = ports.length === 1 ? String(ports[0]) : `{ ${ports.join(', ')} }`;
     const ruleset =
       `add table inet ${t}\n` +
       `add set inet ${t} exits { type ipv4_addr; }\n` +
       `add chain inet ${t} input { type filter hook input priority -100 ; policy accept ; }\n` +
       `flush chain inet ${t} input\n` +
-      `add rule inet ${t} input tcp dport ${this.sshPort} ip saddr @exits counter drop\n` +
+      `add rule inet ${t} input tcp dport ${dport} ip saddr @exits counter drop\n` +
       `flush set inet ${t} exits\n` +
       `add element inet ${t} exits { ${ipv4.join(', ')} }\n`;
     await this.runNft(['-f', '-'], ruleset);

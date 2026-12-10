@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { TOR_NFT_TABLE, TorExitBlockEnforcer, type NftRunner } from '../tor-block.js';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { TOR_NFT_TABLE, TorExitBlockEnforcer, sshPorts, type NftRunner } from '../tor-block.js';
 
 function recorder(): { runNft: NftRunner; calls: Array<{ args: string[]; stdin?: string }> } {
   const calls: Array<{ args: string[]; stdin?: string }> = [];
@@ -100,5 +103,17 @@ describe('TorExitBlockEnforcer', () => {
     });
     await enforcer.sync();
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('sshPorts', () => {
+  it('finds ports in sshd_config and its drop-ins, always including 22', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sshd-'));
+    expect(sshPorts(dir)).toEqual([22]);
+    mkdirSync(join(dir, 'sshd_config.d'));
+    writeFileSync(join(dir, 'sshd_config'), '#Port 4444\nGatewayPorts no\nport 2048\n');
+    writeFileSync(join(dir, 'sshd_config.d', '05-fleet-port.conf'), 'Port 2202\n');
+    writeFileSync(join(dir, 'sshd_config.d', 'old.bak'), 'Port 5555\n');
+    expect(sshPorts(dir)).toEqual([22, 2048, 2202]);
   });
 });
