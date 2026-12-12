@@ -1,6 +1,6 @@
 {
   "name": "@threatcrush/agent-firewall",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "ThreatCrush agent firewall: inspect AI agent tool calls and tool results for secrets, PII, prompt injection and destructive actions, judge plain-English policies, and allow, flag, redact or block.",
   "license": "MIT",
   "type": "module",
