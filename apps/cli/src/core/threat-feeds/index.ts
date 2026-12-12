@@ -92,6 +92,12 @@ export const NEEDS_KEY = 'needs an abuse.ch Auth-Key (free at auth.abuse.ch): se
  * any Railway-hosted site then paged CRITICAL (pit.world's MCP prober reaching
  * mcp.ml.ink, 2026-11-25). The bad app is a hostname, which the domain feeds
  * still match.
+ *
+ * Netlify: apex domains on Netlify resolve to a few shared load balancers,
+ * picked per region (75.2.60.5 / 99.83.231.61 global, 18.208.88.157 /
+ * 98.84.224.111 in us-east-1, 63.176.8.218 / 35.157.26.135 in eu-central-1).
+ * ThreatFox listed 63.176.8.218 as Cobalt Strike C2, and every hourly RSS poll
+ * of a Netlify-hosted blog from seed.vienna paged CRITICAL (2026-12-11).
  */
 export const SHARED_RANGES: string[] = [
   '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
@@ -103,6 +109,9 @@ export const SHARED_RANGES: string[] = [
   '1.1.1.1/32', '1.0.0.1/32', '8.8.8.8/32', '8.8.4.4/32', '9.9.9.9/32',
   '149.112.112.112/32', '208.67.222.222/32', '208.67.220.220/32',
   '153.52.224.0/19', // Railway shared edge
+  // Netlify shared apex load balancers
+  '75.2.60.5/32', '99.83.231.61/32', '18.208.88.157/32', '98.84.224.111/32',
+  '63.176.8.218/32', '35.157.26.135/32',
 ];
 
 /** Domains that host other people's content: never matched as a whole. */
@@ -405,6 +414,22 @@ export function carryForward(previous: FeedSet | null | undefined, sources: Feed
     parts.push(part);
     s.carried = kept;
   }
+}
+
+/**
+ * Run a stored set through the current shared list and allowlist again. The
+ * cache was filtered with whatever applied when it was fetched, so without this
+ * an `allow` added to the config (or a range added here) only takes effect at
+ * the next refresh, up to an hour after the restart meant to apply it.
+ */
+export function refilterFeedSet(set: FeedSet, allow: string[]): FeedSet {
+  const rebuilt = buildFeedSet(
+    [{ ips: new Map(Object.entries(set.ips)), domains: new Map(Object.entries(set.domains)) }],
+    allow,
+    set.sources,
+    new Date(set.fetched_at),
+  );
+  return { ...rebuilt, fetched_at: set.fetched_at, skipped_shared: set.skipped_shared + rebuilt.skipped_shared };
 }
 
 export function readFeedCache(path: string): FeedSet | null {

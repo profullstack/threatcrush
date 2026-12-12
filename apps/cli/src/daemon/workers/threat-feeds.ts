@@ -13,6 +13,7 @@ import {
   matchIp,
   unboundBlocklist,
   readFeedCache,
+  refilterFeedSet,
   setActiveFeeds,
   writeFeedCache,
   type FeedSet,
@@ -204,7 +205,8 @@ export class ThreatFeeds {
     if (settings.block && !this.opts.enforcing) {
       this.opts.log('[threat-feeds] block = true but remediation is in dry_run (or has no firewall): detecting only');
     }
-    const cached = readFeedCache(this.opts.cachePath);
+    const stored = readFeedCache(this.opts.cachePath);
+    const cached = stored ? refilterFeedSet(stored, settings.allow) : null;
     if (cached) this.apply(cached, 'cache');
     if (!this.wantsBlock) this.removeBlocking();
 

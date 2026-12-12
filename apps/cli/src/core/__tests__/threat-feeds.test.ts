@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import {
   NEEDS_KEY,
   buildFeedSet,
+  refilterFeedSet,
   fetchFeeds,
   matchDomain,
   matchIp,
@@ -213,6 +214,36 @@ describe('buildFeedSet', () => {
     expect(Object.keys(set.ips)).toEqual(['203.0.113.8']);
     expect(Object.keys(set.domains)).toEqual(['evil.workers.dev']);
     expect(set.skipped_shared).toBe(7);
+  });
+
+  it('never lists Netlify\'s shared apex load balancers (ThreatFox Cobalt Strike FP, 2026-12-11)', () => {
+    const ind = { malware: 'Cobalt Strike', threat: 'botnet_cc', feed: 'threatfox' };
+    const set = buildFeedSet([{ ips: new Map([
+      ['63.176.8.218', ind], ['35.157.26.135', ind], ['18.208.88.157', ind],
+      ['98.84.224.111', ind], ['75.2.60.5', ind], ['99.83.231.61', ind],
+      ['63.176.8.219', ind], // neighbour, not Netlify's apex: still listed
+    ]) }], [], []);
+    expect(Object.keys(set.ips)).toEqual(['63.176.8.219']);
+    expect(set.skipped_shared).toBe(6);
+  });
+});
+
+describe('refilterFeedSet', () => {
+  it('applies an allowlist and the shared list to a cached set, keeping its fetch time', () => {
+    const ind = { malware: 'Cobalt Strike', threat: 'botnet_cc', feed: 'threatfox' };
+    const cached: FeedSet = {
+      fetched_at: '2026-12-12T05:42:54.547Z',
+      ips: { '63.176.8.218': ind, '203.0.113.8': ind, '198.51.100.9': ind },
+      domains: { 'evil.example': ind, 'partner.example': ind },
+      sources: [{ feed: 'threatfox', ok: true, count: 5 }],
+      skipped_shared: 2,
+    };
+    const set = refilterFeedSet(cached, ['198.51.100.9', 'partner.example']);
+    expect(Object.keys(set.ips)).toEqual(['203.0.113.8']);
+    expect(Object.keys(set.domains)).toEqual(['evil.example']);
+    expect(set.fetched_at).toBe(cached.fetched_at);
+    expect(set.sources).toEqual(cached.sources);
+    expect(set.skipped_shared).toBe(5);
   });
 });
 

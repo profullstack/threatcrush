@@ -2,19 +2,20 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import { loadConfig } from '../core/config.js';
-import { NEEDS_KEY, fetchFeeds, matchDomain, matchIp, readFeedCache, type FeedSet } from '../core/threat-feeds/index.js';
+import { NEEDS_KEY, fetchFeeds, matchDomain, matchIp, readFeedCache, refilterFeedSet, type FeedSet } from '../core/threat-feeds/index.js';
 import { SYSTEM_PATHS, USER_PATHS } from '../daemon/paths.js';
 import { threatFeedSettings } from '../daemon/workers/threat-feeds.js';
 import { resolverCommand } from './feeds-resolver.js';
 
 /** The daemon's cached list, or a fresh fetch when there is none this user can read. */
 async function loadSet(): Promise<{ set: FeedSet; from: string }> {
+  const settings = threatFeedSettings(loadConfig(join(SYSTEM_PATHS.configDir, 'threatcrushd.conf')).threat_feeds);
   for (const dir of [SYSTEM_PATHS.stateDir, USER_PATHS.stateDir]) {
     const path = join(dir, 'threat-feeds.json');
     const set = readFeedCache(path);
-    if (set) return { set, from: path };
+    // Filtered as the daemon does on load, so `feeds check` agrees with what it matches.
+    if (set) return { set: refilterFeedSet(set, settings.allow), from: path };
   }
-  const settings = threatFeedSettings(loadConfig(join(SYSTEM_PATHS.configDir, 'threatcrushd.conf')).threat_feeds);
   return { set: await fetchFeeds(settings), from: 'abuse.ch (live; no daemon cache readable)' };
 }
 
