@@ -17,10 +17,9 @@ import type { Principal } from "./access";
  *   mcp        /api/mcp (and the firewall API) only. Resolved by those routes,
  *              never by access.ts, so no other API accepts it.
  *   extension  the ThreatCrush browser extension's sign-in: read-only (GET)
- *              on the account API, resolved by lib/api-auth.ts. Only issued
- *              when the redirect lands on our own /oauth/extension/callback,
- *              so only an extension the user installed (it needs host access
- *              to this site to read that tab) can collect the code.
+ *              on the account API, resolved by lib/api-auth.ts. Issued after
+ *              device approval or an authorization code redirect to our
+ *              own /oauth/extension/callback.
  *
  * Tables: supabase/migrations/*_mcp_oauth.sql (hashes only).
  */
@@ -29,6 +28,8 @@ export const ACCESS_PREFIX = "tc_oat_";
 export const REFRESH_PREFIX = "tc_ort_";
 export const SCOPE = "mcp";
 export const EXTENSION_SCOPE = "extension";
+export const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+export const DEVICE_CLIENT = "tc_browser_extension";
 export const SCOPES = [SCOPE, EXTENSION_SCOPE] as const;
 export type OAuthScope = (typeof SCOPES)[number];
 export const ACCESS_TTL_S = 3600;
@@ -63,13 +64,14 @@ export function authorizationServerMetadata(origin = siteOrigin()) {
   return {
     issuer: origin,
     authorization_endpoint: `${origin}/oauth/authorize`,
+    device_authorization_endpoint: `${origin}/api/oauth/device`,
     token_endpoint: `${origin}/api/oauth/token`,
     registration_endpoint: `${origin}/api/oauth/register`,
     revocation_endpoint: `${origin}/api/oauth/revoke`,
     scopes_supported: [...SCOPES],
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
+    grant_types_supported: ["authorization_code", "refresh_token", DEVICE_GRANT],
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
@@ -271,7 +273,7 @@ export function errorRedirect(redirectUri: string, error: string, description: s
 
 export async function checkAuthorize(admin: SupabaseClient, p: AuthorizeParams): Promise<AuthorizeCheck> {
   const client = await getClient(admin, p.client_id);
-  if (!client) return { ok: false, error: "invalid_client", description: "Unknown client_id. Remove the connector and add it again." };
+  if (!client || client.client_id === DEVICE_CLIENT) return { ok: false, error: "invalid_client", description: "Unknown client_id. Remove the connector and add it again." };
   const redirectUri = typeof p.redirect_uri === "string" && p.redirect_uri ? p.redirect_uri : client.redirect_uris.length === 1 ? client.redirect_uris[0] : "";
   if (!redirectUri || !redirectUriMatches(client.redirect_uris, redirectUri)) {
     return { ok: false, error: "invalid_request", description: "redirect_uri is not registered for this client." };
@@ -390,16 +392,42 @@ export async function exchangeCode(admin: SupabaseClient, p: Record<string, unkn
   if (p.redirect_uri !== row.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri does not match the authorization request");
   if (!pkceMatches(verifier, row.code_challenge)) throw new OAuthError("invalid_grant", "code_verifier does not match the code_challenge");
 
+  return issueTokens(admin, row.client_id, row.user_id, row.scope ?? SCOPE);
+}
+
+async function issueTokens(admin: SupabaseClient, clientId: string, userId: string, scope: OAuthScope) {
   const pair = newPair();
   const { error } = await admin.from("oauth_tokens").insert({
-    client_id: row.client_id,
-    user_id: row.user_id,
-    scope: row.scope,
+    client_id: clientId,
+    user_id: userId,
+    scope,
     ...pair.row,
   });
   if (error) throw new OAuthError("server_error", "Could not issue tokens", 500);
-  await admin.from("oauth_clients").update({ last_used_at: new Date().toISOString() }).eq("client_id", row.client_id);
-  return respond(pair.access, pair.refresh, (row.scope as string | null) ?? SCOPE);
+  await admin.from("oauth_clients").update({ last_used_at: new Date().toISOString() }).eq("client_id", clientId);
+  return respond(pair.access, pair.refresh, scope);
+}
+
+/** RFC 8628. This grant is only available to the read-only extension client. */
+export async function exchangeDeviceCode(admin: SupabaseClient, p: Record<string, unknown>) {
+  if (p.client_id !== DEVICE_CLIENT) throw new OAuthError("invalid_client", "Unknown device client");
+  if (typeof p.device_code !== "string" || !p.device_code) throw new OAuthError("invalid_request", "device_code is required");
+  const hash = hashToken(p.device_code);
+  const { data, error } = await admin.from("oauth_device_codes")
+    .select("status, expires_at").eq("device_hash", hash).maybeSingle();
+  if (error) throw new OAuthError("server_error", "Could not check device approval", 500);
+  if (!data || data.status === "consumed") throw new OAuthError("invalid_grant", "Invalid or used device code");
+  if (Date.parse(data.expires_at) <= Date.now()) throw new OAuthError("expired_token", "Device code expired");
+  if (data.status === "denied") throw new OAuthError("access_denied", "Device sign-in denied");
+  if (data.status === "pending") throw new OAuthError("authorization_pending", "Waiting for approval");
+
+  // Only the poll that changes approved -> consumed may mint a grant.
+  const { data: claimed, error: claimError } = await admin.from("oauth_device_codes")
+    .update({ status: "consumed" }).eq("device_hash", hash).eq("status", "approved")
+    .gt("expires_at", new Date().toISOString()).select("user_id").maybeSingle();
+  if (claimError) throw new OAuthError("server_error", "Could not claim device approval", 500);
+  if (!claimed?.user_id) throw new OAuthError("invalid_grant", "Invalid or used device code");
+  return issueTokens(admin, DEVICE_CLIENT, claimed.user_id, EXTENSION_SCOPE);
 }
 
 export async function refreshTokens(admin: SupabaseClient, p: Record<string, unknown>): Promise<TokenResponse> {

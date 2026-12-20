@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { CORS_HEADERS, exchangeCode, OAuthError, refreshTokens } from "@/lib/mcp-oauth";
+import { CORS_HEADERS, DEVICE_GRANT, exchangeCode, exchangeDeviceCode, OAuthError, refreshTokens } from "@/lib/mcp-oauth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 
 export const runtime = "nodejs";
@@ -17,15 +17,16 @@ async function params(req: NextRequest): Promise<Record<string, unknown>> {
   return Object.fromEntries(new URLSearchParams(await req.text()));
 }
 
-// POST /api/oauth/token: authorization_code (PKCE S256) and refresh_token grants.
+// POST /api/oauth/token: PKCE, device code and refresh token grants.
 export async function POST(req: NextRequest) {
   try {
     const p = await params(req);
     const admin = getSupabaseAdmin();
     let out;
     if (p.grant_type === "authorization_code") out = await exchangeCode(admin, p);
+    else if (p.grant_type === DEVICE_GRANT) out = await exchangeDeviceCode(admin, p);
     else if (p.grant_type === "refresh_token") out = await refreshTokens(admin, p);
-    else throw new OAuthError("unsupported_grant_type", "grant_type must be authorization_code or refresh_token");
+    else throw new OAuthError("unsupported_grant_type", "Unsupported grant type");
     return NextResponse.json(out, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof OAuthError) return NextResponse.json(err.body(), { status: err.status, headers: NO_STORE });

@@ -10,7 +10,7 @@ let signedInAs: string | null = null;
 
 function builder(table: string) {
   const filters: Array<(r: Row) => boolean> = [];
-  let op: "select" | "insert" | "update" = "select";
+  let op: "select" | "insert" | "update" | "delete" = "select";
   let payload: Row = {};
   const rows = () => (tables[table] ??= []);
 
@@ -21,12 +21,15 @@ function builder(table: string) {
       return [row];
     }
     const matched = rows().filter((r) => filters.every((f) => f(r)));
+    if (op === "delete") tables[table] = rows().filter((r) => !matched.includes(r));
     if (op === "update") for (const r of matched) Object.assign(r, payload);
     return matched.map((r) => (table === "oauth_tokens" ? { ...r, oauth_clients: (tables.oauth_clients ?? []).find((c) => c.client_id === r.client_id) } : r));
   };
 
   const b = {
     insert(p: Row) { op = "insert"; payload = p; return Promise.resolve({ data: null, error: (run(), null) }); },
+    delete() { op = "delete"; return b; },
+    lt(col: string, val: string) { filters.push((r) => String(r[col]) < val); return b; },
     update(p: Row) { op = "update"; payload = p; return b; },
     select() { return b; },
     order() { return b; },
@@ -46,6 +49,8 @@ vi.mock("@/lib/api-auth", () => ({
 }));
 
 const { POST: register } = await import("../register/route");
+const { POST: startDevice } = await import("../device/route");
+const { POST: decideDevice } = await import("../device/approve/route");
 const { POST: token } = await import("../token/route");
 const { GET: checkReq, POST: decide } = await import("../authorize/route");
 const { GET: listGrants, DELETE: dropGrant } = await import("../grants/route");
@@ -348,5 +353,80 @@ describe("extension scope", () => {
     const m = await (await token(form({ grant_type: "authorization_code", code, redirect_uri: CLAUDE, client_id: mcp.client_id, code_verifier: p.verifier }))).json();
     expect(m.scope).toBe("mcp");
     expect(await oauth.resolveAccessToken(admin, m.access_token, "extension")).toBeNull();
+  });
+});
+
+describe("extension device authorization", () => {
+  const client_id = "tc_browser_extension";
+  const grant_type = "urn:ietf:params:oauth:grant-type:device_code";
+  const admin = { from: (x: string) => builder(x) } as never;
+  const start = (client = client_id, scope = "extension") =>
+    startDevice(form({ client_id: client, scope }));
+  const decide = (user_code: string, approve: boolean) =>
+    decideDevice(json("https://threatcrush.com/api/oauth/device/approve", { user_code, approve }));
+  const poll = (device_code: string, client = client_id) =>
+    token(form({ grant_type, client_id: client, device_code }));
+
+  it("advertises device authorization and issues only a read-only, revocable extension grant", async () => {
+    const meta = await asMeta().json();
+    expect(meta.device_authorization_endpoint).toBe("https://threatcrush.com/api/oauth/device");
+    expect(meta.grant_types_supported).toContain(grant_type);
+    const res = await start();
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const { device_code, user_code, verification_uri, verification_uri_complete, interval, expires_in } = await res.json();
+    expect(device_code).toMatch(/^[\w-]{43}$/);
+    expect(user_code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    expect(verification_uri).toBe("https://threatcrush.com/oauth/device");
+    expect(verification_uri_complete).toBe(`${verification_uri}?user_code=${user_code}`);
+    expect(interval).toBe(5);
+    expect(expires_in).toBe(600);
+    const stored = JSON.stringify(tables.oauth_device_codes);
+    expect(stored).not.toContain(device_code);
+    expect(stored).not.toContain(user_code);
+    expect((await (await poll(device_code)).json()).error).toBe("authorization_pending");
+    expect((await decide(user_code, true)).status).toBe(401);
+    signedInAs = "user-1";
+    expect((await decide(user_code, true)).status).toBe(200);
+    expect((await decide(user_code, false)).status).toBe(409);
+
+    // Competing polls cannot both receive a grant.
+    const attempts = await Promise.all([poll(device_code), poll(device_code)]);
+    expect(attempts.map((r) => r.status).sort()).toEqual([200, 400]);
+    const grant = await attempts.find((r) => r.ok)!.json();
+    expect(grant.scope).toBe("extension");
+    expect(tables.oauth_tokens).toHaveLength(1);
+    expect(await oauth.resolveAccessToken(admin, grant.access_token, "extension")).toMatchObject({ userId: "user-1" });
+    expect(await oauth.resolveAccessToken(admin, grant.access_token, "mcp")).toBeNull();
+    const rotated = await (await token(form({ grant_type: "refresh_token", client_id, refresh_token: grant.refresh_token }))).json();
+    expect(rotated.scope).toBe("extension");
+    expect((await revoke(form({ token: rotated.refresh_token }))).status).toBe(200);
+    expect(await oauth.resolveAccessToken(admin, rotated.access_token, "extension")).toBeNull();
+  });
+
+  it("rejects unregistered clients, other scopes and code substitution", async () => {
+    expect((await (await start("other")).json()).error).toBe("invalid_client");
+    expect((await (await start(client_id, "mcp")).json()).error).toBe("invalid_scope");
+    const { device_code, user_code } = await (await start()).json();
+    signedInAs = "user-1";
+    expect((await decide(device_code, true)).status).toBe(400);
+    expect((await (await poll(user_code)).json()).error).toBe("invalid_grant");
+    expect((await (await poll(device_code, "other")).json()).error).toBe("invalid_client");
+    expect((await (await poll(device_code)).json()).error).toBe("authorization_pending");
+    expect(tables.oauth_tokens ?? []).toHaveLength(0);
+  });
+
+  it("honors denial, and expiry before or after approval", async () => {
+    signedInAs = "user-1";
+    const denied = await (await start()).json();
+    expect((await decide(denied.user_code, false)).status).toBe(200);
+    expect((await (await poll(denied.device_code)).json()).error).toBe("access_denied");
+    for (const approve of [true, false]) {
+      const { device_code, user_code } = await (await start()).json();
+      if (approve) expect((await decide(user_code, true)).status).toBe(200);
+      tables.oauth_device_codes.at(-1)!.expires_at = new Date(Date.now() - 1000).toISOString();
+      expect((await decide(user_code, true)).status).toBe(409);
+      expect((await (await poll(device_code)).json()).error).toBe("expired_token");
+    }
+    expect(tables.oauth_tokens ?? []).toHaveLength(0);
   });
 });

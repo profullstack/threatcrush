@@ -1,17 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHash, webcrypto } from 'node:crypto';
-
-// "Sign in with a CLI code": the `threatcrush login` link flow, run by the
-// background worker and ending in the same token record OAuth uses.
-
 const START = {
-  request_id: '7b7c1f6e-9f0b-4b61-9a4b-0d1f6f2f3a11',
+  device_code: 'secret-device-code',
   user_code: 'ABCD-EFGH',
-  verification_url: 'https://threatcrush.com/cli/login?request=7b7c1f6e-9f0b-4b61-9a4b-0d1f6f2f3a11',
-  expires_at: new Date(Date.now() + 600_000).toISOString(),
-  interval: 3,
+  verification_uri: 'https://threatcrush.com/oauth/device',
+  verification_uri_complete: 'https://threatcrush.com/oauth/device?user_code=ABCD-EFGH',
+  expires_in: 600,
+  interval: 5,
 };
-const SESSION = { access_token: 'jwt-1', refresh_token: 'r-1', expires_at: 2_000_000_000 };
+const TOKENS = { access_token: 'access', refresh_token: 'refresh', scope: 'extension', expires_in: 3600 };
 const noSleep = { sleep: async () => {} };
 
 let store;
@@ -24,11 +20,15 @@ const sent = (call) => JSON.parse(call.init.body);
 
 beforeEach(() => {
   vi.resetModules();
-  if (!globalThis.crypto?.subtle) vi.stubGlobal('crypto', webcrypto);
   store = {};
   calls = [];
-  routes = { 'POST /api/auth/cli/start': () => json(200, START) };
+  routes = {
+    'POST /api/oauth/device': () => json(200, START),
+    'GET /api/auth/me': () => json(200, { profile: { id: 'u1', email: 'ops@acme.test' } }),
+  };
   global.chrome = {
+    tabs: { create: vi.fn().mockResolvedValue({ id: 1 }) },
+    action: { openPopup: vi.fn() },
     storage: {
       local: {
         get: vi.fn(async (key) => (key in store ? { [key]: store[key] } : {})),
@@ -49,82 +49,114 @@ beforeEach(() => {
 
 const load = () => import('../src/lib/code-login.js');
 
-describe('Sign in with a CLI code', () => {
-  it('shows the code, waits while it is pending, then signs in', async () => {
-    const answers = [json(202, { error: 'authorization_pending' }), json(200, { user: { id: 'u1', email: 'ops@acme.test' }, session: SESSION })];
-    routes['POST /api/auth/cli/token'] = () => answers.shift();
+describe('OAuth device sign-in', () => {
+  it('opens a prefilled tab, keeps the device secret out of the URL and finishes with a read-only grant', async () => {
+    const answers = [json(400, { error: 'authorization_pending' }), json(200, TOKENS)];
+    routes['POST /api/oauth/token'] = () => answers.shift();
     const { startCodeSignIn, resumeCodeSignIn, getCodeSignIn } = await load();
 
     const code = await startCodeSignIn();
-    expect(code).toEqual({ userCode: 'ABCD-EFGH', verificationUrl: START.verification_url, expiresAt: Date.parse(START.expires_at), error: null });
+    expect(Object.fromEntries(calls[0].init.body)).toEqual({ client_id: 'tc_browser_extension', scope: 'extension' });
+    expect(chrome.tabs.create).toHaveBeenCalledWith({ url: START.verification_uri_complete });
+    expect(code).toMatchObject({ userCode: START.user_code, verificationUrl: START.verification_uri_complete });
     expect(await getCodeSignIn()).toEqual(code);
-
-    // The request is bound to an S256 challenge; the verifier stays in storage, out of what the popup gets.
-    const { verifier } = store.codeSignIn;
-    const start = sent(made('/api/auth/cli/start')[0]);
-    expect(start.code_challenge_method).toBe('S256');
-    expect(start.code_challenge).toBe(createHash('sha256').update(verifier).digest('base64url'));
-    expect(JSON.stringify(code)).not.toContain(verifier);
+    expect(JSON.stringify(code)).not.toContain(START.device_code);
 
     expect(await resumeCodeSignIn(noSleep)).toBe(true);
-    expect(made('/api/auth/cli/token').map(sent)).toEqual(Array(2).fill({ request_id: START.request_id, code_verifier: verifier }));
-    expect(store.oauthTokens).toEqual({ kind: 'session', access_token: 'jwt-1', refresh_token: 'r-1', expires_at: 2_000_000_000_000 });
+    expect(made('/api/oauth/token').map((c) => Object.fromEntries(c.init.body))).toEqual(Array(2).fill({
+      client_id: 'tc_browser_extension', grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: START.device_code,
+    }));
+    expect(store.oauthTokens).toMatchObject({ kind: 'oauth', access_token: 'access', refresh_token: 'refresh', client_id: 'tc_browser_extension' });
     expect(store.oauthUser).toEqual({ id: 'u1', email: 'ops@acme.test' });
     expect(await getCodeSignIn()).toBeNull();
+    expect(chrome.action.openPopup).toHaveBeenCalledOnce();
   });
 
-  it('is picked up again by a worker the browser restarted', async () => {
-    routes['POST /api/auth/cli/token'] = () => json(200, { user: { id: 'u1', email: 'ops@acme.test' }, session: SESSION });
+  it('survives a worker restart and runs only one poll loop', async () => {
+    routes['POST /api/oauth/token'] = () => json(200, TOKENS);
     await (await load()).startCodeSignIn();
-
-    vi.resetModules(); // the worker's memory is gone; storage is not
-    expect(await (await load()).resumeCodeSignIn(noSleep)).toBe(true);
-    expect(store.oauthTokens.access_token).toBe('jwt-1');
+    vi.resetModules();
+    const { resumeCodeSignIn } = await load();
+    const first = resumeCodeSignIn(noSleep);
+    expect(resumeCodeSignIn(noSleep)).toBe(first);
+    expect(await first).toBe(true);
+    expect(made('/api/oauth/token')).toHaveLength(1);
   });
 
-  it('says why a denied code failed and stays signed out', async () => {
-    routes['POST /api/auth/cli/token'] = () => json(400, { error: 'access_denied' });
-    const { startCodeSignIn, resumeCodeSignIn, getCodeSignIn, cancelCodeSignIn } = await load();
-
+  it.each([
+    [400, { error: 'access_denied' }, /denied/],
+    [400, { error: 'expired_token' }, /expired/],
+    [400, { error: 'invalid_grant' }, /no longer valid/],
+    [200, { ...TOKENS, scope: 'mcp' }, /failed/],
+    [200, { session: TOKENS }, /failed/],
+  ])('stops and discards the secret on %j %j', async (status, data, message) => {
+    routes['POST /api/oauth/token'] = () => json(status, data);
+    const { startCodeSignIn, resumeCodeSignIn, getCodeSignIn } = await load();
     await startCodeSignIn();
     expect(await resumeCodeSignIn(noSleep)).toBe(false);
-    expect((await getCodeSignIn()).error).toMatch(/denied/);
+    expect((await getCodeSignIn()).error).toMatch(message);
     expect(store.oauthTokens).toBeUndefined();
-
-    await cancelCodeSignIn();
-    expect(await getCodeSignIn()).toBeNull();
+    expect(store.codeSignIn.deviceCode).toBeUndefined();
   });
 
-  it('keeps waiting through a rate limit or a deploy', async () => {
-    const answers = [json(429, {}), json(503, {}), json(200, { user: { id: 'u1', email: 'ops@acme.test' }, session: SESSION })];
-    routes['POST /api/auth/cli/token'] = () => answers.shift();
+  it('respects the poll interval, slow_down, rate limits and network backoff', async () => {
+    const answers = [json(400, { error: 'slow_down' }), json(429, {}), json(503, {}), json(200, TOKENS)];
+    routes['POST /api/oauth/token'] = () => answers.shift();
     const { startCodeSignIn, resumeCodeSignIn } = await load();
-
     await startCodeSignIn();
-    expect(await resumeCodeSignIn(noSleep)).toBe(true);
-    expect(made('/api/auth/cli/token')).toHaveLength(3);
+    const waits = [];
+    expect(await resumeCodeSignIn({ sleep: async (ms) => waits.push(ms) })).toBe(true);
+    expect(waits).toEqual([5000, 10000, 15000, 30000]);
   });
 
-  it('stops polling a code that was cancelled', async () => {
+  it('ignores a successful poll that was cancelled in flight', async () => {
     const { startCodeSignIn, resumeCodeSignIn, cancelCodeSignIn } = await load();
-
+    routes['POST /api/oauth/token'] = async () => {
+      await cancelCodeSignIn();
+      return json(200, TOKENS);
+    };
     await startCodeSignIn();
-    expect(await resumeCodeSignIn({ sleep: () => cancelCodeSignIn() })).toBe(false);
-    expect(made('/api/auth/cli/token')).toHaveLength(0);
+    expect(await resumeCodeSignIn(noSleep)).toBe(false);
+    expect(store.oauthTokens).toBeUndefined();
+    expect(store.codeSignIn).toBeUndefined();
   });
 
-  it('gives up on a code that expired', async () => {
-    routes['POST /api/auth/cli/start'] = () => json(200, { ...START, expires_at: new Date(Date.now() - 1000).toISOString() });
+  it('does not poll past expiry, even if the worker was asleep', async () => {
     const { startCodeSignIn, resumeCodeSignIn } = await load();
-
     await startCodeSignIn();
+    store.codeSignIn.expiresAt = Date.now() - 1;
     expect(await resumeCodeSignIn(noSleep)).toBe(false);
     expect(store.codeSignIn.error).toMatch(/expired/);
-    expect(made('/api/auth/cli/token')).toHaveLength(0);
+    expect(made('/api/oauth/token')).toHaveLength(0);
+  });
+
+  it('refuses an unexpected approval URL', async () => {
+    routes['POST /api/oauth/device'] = () => json(200, { ...START, verification_uri_complete: 'https://other.test/' });
+    await expect((await load()).startCodeSignIn()).rejects.toThrow();
+    expect(chrome.tabs.create).not.toHaveBeenCalled();
+    expect(store.codeSignIn).toBeUndefined();
+  });
+
+  it('clears a request when the browser cannot open the tab', async () => {
+    chrome.tabs.create.mockRejectedValue(new Error('Tab blocked'));
+    await expect((await load()).startCodeSignIn()).rejects.toThrow(/approval tab/);
+    expect(store.codeSignIn).toBeUndefined();
+  });
+
+  it('uses browser OAuth + PKCE with older servers, never a password or full-account CLI grant', async () => {
+    routes['POST /api/oauth/device'] = () => json(404, {});
+    routes['POST /api/oauth/register'] = () => json(201, { client_id: 'tc_client_1' });
+    expect(await (await load()).startCodeSignIn()).toBeNull();
+    const url = new URL(chrome.tabs.create.mock.calls[0][0].url);
+    expect(url.pathname).toBe('/oauth/authorize');
+    expect(url.searchParams.get('scope')).toBe('extension');
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(store.codeSignIn).toBeUndefined();
+    expect(calls.every((c) => c.path.startsWith('/api/oauth/'))).toBe(true);
   });
 });
 
-describe('a CLI-code session', () => {
+describe('a legacy CLI-code session', () => {
   const stale = () => {
     store.oauthTokens = { kind: 'session', access_token: 'jwt-1', refresh_token: 'r-1', expires_at: Date.now() + 5_000 };
   };

@@ -41,6 +41,8 @@ const RATE_RULES: RateRule[] = [
   // terminal waits for approval.
   { prefix: "/api/auth/cli/start", limit: 10, windowMs: 60_000 },
   { prefix: "/api/auth/cli/token", limit: 40, windowMs: 60_000 },
+  // Limit device creation and guesses of the short approval code.
+  { prefix: "/api/oauth/device", limit: 10, windowMs: 60_000 },
   // Public fix reports: the token is the credential, so guessing is capped too.
   { prefix: "/r/", limit: 30, windowMs: 60_000 },
   // Invite tokens are credentials too.

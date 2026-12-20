@@ -1,29 +1,15 @@
 /**
- * "Sign in with ThreatCrush": OAuth 2.1 against threatcrush.com (authorization
- * code + PKCE S256, public client, rotating refresh tokens). The extension
- * holds no password and no Supabase key, so there is nothing to configure at
- * build time.
- *
- *   1. register once per install (RFC 7591, POST /api/oauth/register);
- *   2. open threatcrush.com/oauth/authorize in a tab: the user signs in there
- *      (or already is) and allows the read-only `extension` scope;
- *   3. the site redirects that tab to /oauth/extension/callback?code=…; the
- *      background worker sees the URL (host permission), trades the code and
- *      the PKCE verifier for tokens, and closes the tab.
- *
- * Everything lives in chrome.storage.local so the popup and the background
- * worker share one sign-in. Server side: apps/web/src/lib/mcp-oauth.ts.
- *
- * The other way in is a CLI code (lib/code-login.js). It ends in the same
- * token record with `kind: 'session'`, which is refreshed at /api/auth/refresh
- * instead of the OAuth token endpoint.
+ * Shared OAuth tokens and browser authorization-code fallback. Device approval
+ * (code-login.js) and the PKCE callback both grant read-only extension access.
+ * Keep refreshing sessions created by older builds until they sign out.
  */
 
-const API_URL = (import.meta.env.VITE_APP_URL || 'https://threatcrush.com').replace(/\/+$/, '');
+export const API_URL = (import.meta.env.VITE_APP_URL || 'https://threatcrush.com').replace(/\/+$/, '');
 
 export const SCOPE = 'extension';
 export const REDIRECT_URI = `${API_URL}/oauth/extension/callback`;
 
+export const CODE_KEY = 'codeSignIn';
 export const CLIENT_KEY = 'oauthClient';
 export const TOKENS_KEY = 'oauthTokens';
 export const PENDING_KEY = 'oauthPending';
@@ -122,8 +108,13 @@ export async function beginSignIn() {
   }
 
   await set(PENDING_KEY, { state, verifier, client_id: client.client_id, startedAt: Date.now() });
-  const tab = await chrome.tabs.create({ url: `${API_URL}/oauth/authorize?${params}` });
-  return { tabId: tab?.id ?? null };
+  try {
+    const tab = await chrome.tabs.create({ url: `${API_URL}/oauth/authorize?${params}` });
+    return { tabId: tab?.id ?? null };
+  } catch (err) {
+    await remove(PENDING_KEY);
+    throw err;
+  }
 }
 
 /** True for the URL the consent page sends the sign-in tab back to. */
@@ -170,13 +161,19 @@ export async function completeSignIn(url, tabId) {
       }),
     });
     data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.access_token) return fail(data.error_description || 'Sign-in failed. Try again.');
+    if (!res.ok || !data.access_token || !data.refresh_token || (data.scope && data.scope !== SCOPE)) return fail(data.error_description || 'Sign-in failed. Try again.');
   } catch {
     return fail('Could not reach ThreatCrush to finish sign-in. Try again.');
   }
 
-  await storeTokens(data, pending.client_id);
-  await remove(PENDING_KEY, ERROR_KEY);
+  if ((await get(PENDING_KEY))?.state !== pending.state) return { handled: false };
+  await finishSignIn(data, pending.client_id, tabId);
+  return { handled: true, signedIn: true };
+}
+
+export async function finishSignIn(data, clientId, tabId) {
+  await storeTokens(data, clientId);
+  await remove(PENDING_KEY, CODE_KEY, ERROR_KEY);
   await loadUser().catch(() => null);
   if (tabId != null) await chrome.tabs.remove(tabId).catch(() => {});
   // Show the result without making the user find the toolbar icon again.
@@ -186,7 +183,6 @@ export async function completeSignIn(url, tabId) {
   } catch {
     /* no focused window, or the browser wants a click */
   }
-  return { handled: true, signedIn: true };
 }
 
 // ─── Tokens ───
@@ -209,14 +205,6 @@ function sessionRecord(session) {
     refresh_token: session.refresh_token,
     expires_at: session.expires_at ? session.expires_at * 1000 : Date.now() + 3600 * 1000,
   };
-}
-
-/** Sign in with the session a CLI code was traded for (lib/code-login.js). */
-export async function storeSession(session, user) {
-  await set(TOKENS_KEY, sessionRecord(session));
-  await remove(PENDING_KEY, ERROR_KEY);
-  if (user?.email) await set(USER_KEY, { id: user.id ?? null, email: user.email });
-  else await loadUser().catch(() => null);
 }
 
 /** Trade the refresh token for a new pair. Resolves `{ res, record }`; record is null when refused. */
@@ -269,6 +257,9 @@ async function refresh(staleAccess) {
 
     const { res, record } = await exchangeRefresh(tokens);
     if (record) {
+      // Sign-out may have cleared the old grant while its refresh was in flight.
+      const now = await get(TOKENS_KEY);
+      if (now?.refresh_token !== tokens.refresh_token) return now?.access_token ?? null;
       await set(TOKENS_KEY, record);
       return record.access_token;
     }
@@ -306,6 +297,7 @@ export async function loadUser() {
   if (!res.ok) return get(USER_KEY);
   const { profile } = await res.json();
   const user = { id: profile?.id ?? null, email: profile?.email ?? '' };
+  if ((await get(TOKENS_KEY))?.access_token !== token) return null;
   await set(USER_KEY, user);
   return user;
 }
@@ -320,7 +312,7 @@ export const isPending = async () => {
 // ─── Sign out ───
 
 function clearSession() {
-  return remove(TOKENS_KEY, USER_KEY, PENDING_KEY);
+  return remove(TOKENS_KEY, USER_KEY, PENDING_KEY, CODE_KEY);
 }
 
 /** End the grant on the server (best effort) and forget it here. */

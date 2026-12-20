@@ -12,7 +12,7 @@
 
 import { scanUrl as apiScanUrl } from '../lib/api.js';
 import { cancelCodeSignIn, resumeCodeSignIn, startCodeSignIn } from '../lib/code-login.js';
-import { beginSignIn, completeSignIn, isCallbackUrl } from '../lib/oauth.js';
+import { completeSignIn, isCallbackUrl } from '../lib/oauth.js';
 import { scanTargetUrl } from '../lib/page-checks.js';
 import { checkDetections, registerDetectionAlerts } from './detections.js';
 import { checkTab, registerPageChecks } from './page-checks.js';
@@ -20,15 +20,18 @@ import { checkTab, registerPageChecks } from './page-checks.js';
 registerPageChecks();
 registerDetectionAlerts();
 
-/**
- * "Sign in with a CLI code": wait for the code to be approved at
- * threatcrush.com. Called at start-up as well, so a worker the browser stopped
- * mid-wait picks the pending code up again.
- */
+// Alarms wake a suspended worker even if the popup is closed and no other
+// extension event arrives before the 10-minute device grant expires.
+const DEVICE_ALARM = 'threatcrush-device-login';
+let watching = null;
 function watchCodeSignIn() {
-  resumeCodeSignIn()
+  watching ??= resumeCodeSignIn()
     .then((signedIn) => (signedIn ? checkDetections() : null))
-    .catch((err) => console.error('[ThreatCrush] Code sign-in failed:', err));
+    .catch((err) => console.error('[ThreatCrush] Device sign-in failed:', err))
+    .finally(() => {
+      watching = null;
+      chrome.alarms.clear(DEVICE_ALARM);
+    });
 }
 watchCodeSignIn();
 
@@ -45,13 +48,14 @@ chrome.runtime.onInstalled.addListener(async () => {
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === DEVICE_ALARM) watchCodeSignIn();
   if (alarm.name === ALARM_NAME) {
     await checkDetections();
   }
 });
 
 /**
- * "Sign in with ThreatCrush" ends with threatcrush.com sending the sign-in tab
+ * The browser PKCE fallback ends with threatcrush.com sending the sign-in tab
  * to /oauth/extension/callback?code=…. Registered at start-up so the event
  * wakes the worker: the popup that started the sign-in closed when the tab
  * opened, and the worker may have slept while the user signed in.
@@ -68,17 +72,12 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'OAUTH_START') {
-    beginSignIn()
-      .then(() => sendResponse({ ok: true }))
-      .catch((err) => sendResponse({ ok: false, error: err?.message || 'Could not start sign-in.' }));
-    return true;
-  }
-
-  if (message.type === 'CODE_START') {
     startCodeSignIn()
       .then((code) => {
-        chrome.tabs.create({ url: code.verificationUrl });
-        watchCodeSignIn();
+        if (code) {
+          chrome.alarms.create(DEVICE_ALARM, { periodInMinutes: 1 });
+          watchCodeSignIn();
+        }
         sendResponse({ ok: true });
       })
       .catch((err) => sendResponse({ ok: false, error: err?.message || 'Could not start sign-in.' }));

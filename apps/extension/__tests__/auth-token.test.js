@@ -192,6 +192,20 @@ describe('auth store', () => {
     expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'OAUTH_START' });
   });
 
+  it('a slow revocation cannot clear a subsequent device sign-in', async () => {
+    signedIn();
+    const { promise, resolve } = Promise.withResolvers();
+    routes['POST /api/oauth/revoke'] = () => promise;
+    const { useAuthStore } = await import('../src/store/auth.js');
+    const done = useAuthStore.getState().logout();
+    await vi.waitFor(() => expect(store.oauthTokens).toBeUndefined());
+    const code = { userCode: 'ABCD-EFGH' };
+    useAuthStore.setState({ code });
+    resolve(json(200, {}));
+    await done;
+    expect(useAuthStore.getState().code).toEqual(code);
+  });
+
   it('logout revokes the grant and forgets it', async () => {
     signedIn();
     const { useAuthStore } = await import('../src/store/auth.js');
