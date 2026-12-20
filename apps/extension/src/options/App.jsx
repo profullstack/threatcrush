@@ -184,7 +184,7 @@ export default function App() {
 
       {/* Version */}
       <div className="mt-8 text-center text-xs text-gray-600">
-        ThreatCrush Extension v{import.meta.env.VITE_APP_VERSION || '0.1.10'}
+        ThreatCrush Extension v{chrome.runtime?.getManifest?.().version || import.meta.env.VITE_APP_VERSION}
       </div>
     </div>
   );

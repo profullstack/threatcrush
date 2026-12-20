@@ -77,7 +77,8 @@ const VIEWS = [
 ];
 
 export default function App() {
-  const [view, setView] = useState('page');
+  // Opening the approval tab closes the popup. Return to the account on reopen.
+  const [view, setView] = useState(() => localStorage.getItem('popupView') === 'account' ? 'account' : 'page');
   const initialize = useAuthStore((state) => state.initialize);
 
   useEffect(() => {
@@ -98,7 +99,10 @@ export default function App() {
               key={id}
               role="tab"
               aria-selected={view === id}
-              onClick={() => setView(id)}
+              onClick={() => {
+                localStorage.setItem('popupView', id);
+                setView(id);
+              }}
               className={`px-2 py-1 text-xs rounded-md transition-colors ${
                 view === id ? 'bg-[#00ff41]/10 text-[#00ff41]' : 'text-gray-500 hover:text-gray-300'
               }`}

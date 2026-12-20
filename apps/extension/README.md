@@ -92,9 +92,11 @@ Safari's `webRequest` support is limited, so header checks may show Unknown ther
 
 ## Account features
 
-The **Account** tab has two ways to sign in. **Sign in with a CLI code** is the same link login as `threatcrush login` (`src/lib/code-login.js`): the popup shows a short code, a tab opens at `threatcrush.com/cli/login`, and once you check the code matches and approve, the background worker receives a session of its own. The popup can be closed while it waits. Unlike the OAuth grant below this is a full session, as the CLI gets.
+Open **Account → Sign in with ThreatCrush**. The extension opens a prefilled approval page in your browser. If you’re already signed in to threatcrush.com, check the code against the extension and click **Approve**. You can also scan the QR code with a signed-in phone. The popup can close while you approve. No Supabase settings, username, password or manual code entry are required in the extension.
 
-The main button is **Sign in with ThreatCrush**: OAuth 2.1 against threatcrush.com (authorization code + PKCE, `src/lib/oauth.js`). It opens `threatcrush.com/oauth/authorize` in a tab; you sign in there and allow the extension, the site sends the tab to `/oauth/extension/callback`, and the background worker trades the code for tokens and closes the tab. No password is typed into the extension and the build needs no secrets (only `NEXT_PUBLIC_APP_URL`, default `https://threatcrush.com`). The grant is the read-only `extension` scope: it works on GET requests only, shows up under Account → Connected apps on the site, and can be disconnected there.
+The worker starts an OAuth device grant at `/api/oauth/device` and polls `/api/oauth/token`. Only the short confirmation code appears in the tab. On servers without device grants, it opens the browser OAuth authorization page with PKCE instead. Both paths request the read-only `extension` scope, use rotating refresh tokens, and can be revoked under **Account → Connected apps**. Existing sessions from earlier versions still refresh until logout.
+
+Apply `supabase/migrations/20261220194000_extension_device_login.sql` to the web database before enabling device grants. The default site is `https://threatcrush.com`. If the popup still shows an email and password form, reload the updated extension or replace the old unpacked build.
 
 ### Detection alerts
 
@@ -113,7 +115,7 @@ apps/extension/
 ├── src/
 │   ├── manifest.{chrome,firefox,safari}.json
 │   ├── background/       Service worker: account polling, page checks, badge
-│   ├── lib/              API client, OAuth and CLI-code sign-in, page checks, DOM collector
+│   ├── lib/              API client, OAuth device and browser sign-in, page checks, DOM collector
 │   ├── popup/            React popup UI (This page / Account)
 │   ├── options/          React options page
 │   └── store/            Zustand stores

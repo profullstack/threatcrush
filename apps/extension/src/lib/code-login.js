@@ -1,134 +1,107 @@
 /**
- * "Sign in with a CLI code": the same link login as `threatcrush login`
- * (apps/cli/src/core/link-login.js), for when the OAuth tab is not an option.
- *
- *   1. POST /api/auth/cli/start with a PKCE S256 challenge: a request id, a
- *      short code and a link to approve it;
- *   2. the user opens the link at threatcrush.com, checks the code matches the
- *      popup and approves;
- *   3. the background worker polls /api/auth/cli/token with the verifier and
- *      receives a session of its own, stored by lib/oauth.js.
- *
- * The pending request lives in chrome.storage.local, so the popup can show the
- * code after being reopened and a worker the browser stopped can resume.
+ * OAuth device authorization. The worker opens a prefilled approval URL and
+ * keeps polling even after the popup closes. Only the user code leaves the
+ * extension in a URL. A server without device grants still supports PKCE.
  */
+import { API_URL, CODE_KEY, ERROR_KEY, PENDING_KEY, SCOPE, beginSignIn, finishSignIn } from './oauth.js';
 
-import { challengeFor, storeSession } from './oauth.js';
-
-const API_URL = (import.meta.env?.VITE_APP_URL || 'https://threatcrush.com').replace(/\/+$/, '');
-
-export const CODE_KEY = 'codeSignIn';
-
+const CLIENT_ID = 'tc_browser_extension';
+const GRANT_TYPE = 'urn:ietf:params:oauth:grant-type:device_code';
 const ERRORS = {
-  access_denied: 'The sign-in was denied in the browser.',
-  expired_token: 'The code expired before it was approved.',
+  access_denied: 'Sign-in was denied.',
+  expired_token: 'The sign-in code expired. Start again.',
   invalid_grant: 'That code is no longer valid. Start again.',
 };
 
 const read = async () => (await chrome.storage.local.get(CODE_KEY))[CODE_KEY] ?? null;
 const write = (value) => chrome.storage.local.set({ [CODE_KEY]: value });
-const clear = () => chrome.storage.local.remove(CODE_KEY);
+export const cancelCodeSignIn = () => chrome.storage.local.remove(CODE_KEY);
 
-function randomVerifier() {
-  let s = '';
-  for (const b of crypto.getRandomValues(new Uint8Array(48))) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-async function post(path, body) {
+async function post(path, params) {
   const res = await fetch(`${API_URL}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: CLIENT_ID, ...params }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
   });
   return { res, data: await res.json().catch(() => ({})) };
 }
 
-/** What the popup shows: the pending code without its verifier. */
+/** Public state only. Ignore pending full-session CLI requests from old builds. */
 export async function getCodeSignIn() {
   const p = await read();
-  if (!p) return null;
-  if (!p.error && p.expiresAt <= Date.now()) {
-    await clear();
+  if (!p || p.requestId) return null;
+  if (p.error || p.expiresAt <= Date.now()) return { error: p.error || ERRORS.expired_token };
+  return { userCode: p.userCode, verificationUrl: p.verificationUrl, expiresAt: p.expiresAt };
+}
+
+export async function startCodeSignIn() {
+  await chrome.storage.local.remove([PENDING_KEY, ERROR_KEY, CODE_KEY]);
+  const { res, data } = await post('/api/oauth/device', { scope: SCOPE }).catch(() => {
+    throw new Error('Could not reach ThreatCrush. Check your connection and try again.');
+  });
+  if (res.status === 404 || res.status === 405 || (res.status === 503 && data.error === 'temporarily_unavailable')) {
+    await beginSignIn();
     return null;
   }
-  return { userCode: p.userCode, verificationUrl: p.verificationUrl, expiresAt: p.expiresAt, error: p.error ?? null };
-}
-
-export const cancelCodeSignIn = () => clear();
-
-/** Open a login request and return the code to approve. */
-export async function startCodeSignIn() {
-  const verifier = randomVerifier();
-  let out;
-  try {
-    out = await post('/api/auth/cli/start', {
-      code_challenge: await challengeFor(verifier),
-      code_challenge_method: 'S256',
-      device_name: 'Browser extension',
-    });
-  } catch {
-    throw new Error('Could not reach ThreatCrush. Check your connection and try again.');
+  const verificationUrl = `${API_URL}/oauth/device?user_code=${data.user_code}`;
+  if (!res.ok || !data.device_code || !/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(data.user_code)
+      || data.verification_uri_complete !== verificationUrl || !(data.expires_in > 0)) {
+    throw new Error('Could not start sign-in. Try again.');
   }
-  const { res, data } = out;
-  if (!res.ok || !data.request_id || !data.verification_url || !data.user_code) {
-    throw new Error(data.error || 'Could not start sign-in.');
-  }
-  const pending = {
-    requestId: data.request_id,
-    verifier,
+  await write({
+    deviceCode: data.device_code,
     userCode: data.user_code,
-    verificationUrl: data.verification_url,
-    expiresAt: Date.parse(data.expires_at) || Date.now() + 10 * 60 * 1000,
-    intervalMs: Math.max(1, Number(data.interval) || 3) * 1000,
-  };
-  await write(pending);
-  return { userCode: pending.userCode, verificationUrl: pending.verificationUrl, expiresAt: pending.expiresAt, error: null };
-}
-
-/** One poll: 'done', 'wait' or 'failed'. */
-async function poll(p) {
-  let out;
+    verificationUrl,
+    expiresAt: Date.now() + data.expires_in * 1000,
+    intervalMs: Math.max(1, Number(data.interval) || 5) * 1000,
+  });
   try {
-    out = await post('/api/auth/cli/token', { request_id: p.requestId, code_verifier: p.verifier });
+    await chrome.tabs.create({ url: verificationUrl });
   } catch {
-    return 'wait';
+    await cancelCodeSignIn();
+    throw new Error('Could not open the ThreatCrush approval tab. Try again.');
   }
-  const { res, data } = out;
-  if (res.ok && data.session?.access_token && data.session.refresh_token) {
-    await storeSession(data.session, data.user);
-    await clear();
-    return 'done';
-  }
-  // 202 is "not approved yet"; a rate limit or a deploy in progress also waits.
-  if (res.status === 202 || res.status === 429 || res.status >= 500) return 'wait';
-  await write({ ...p, error: ERRORS[data.error] || 'Sign-in failed. Start again.' });
-  return 'failed';
+  return getCodeSignIn();
 }
 
 let polling = null;
 
-/**
- * Poll the pending code until it is approved, denied or expired. One loop at a
- * time however often it is called. Resolves true once signed in, false when
- * there is nothing pending or it failed.
- */
+/** At most one poll loop, including after a worker restart or popup reopen. */
 export function resumeCodeSignIn({ sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   polling ??= (async () => {
     for (;;) {
       const p = await read();
-      if (!p || p.error) return false;
-      if (p.expiresAt <= Date.now()) {
-        await write({ ...p, error: ERRORS.expired_token });
+      if (!p?.deviceCode) return false;
+      const remaining = p.expiresAt - Date.now();
+      if (remaining <= 0) {
+        await write({ error: ERRORS.expired_token });
         return false;
       }
-      await sleep(p.intervalMs);
-      // Cancelled, or replaced by a newer code, while we slept.
-      const now = await read();
-      if (!now || now.requestId !== p.requestId) continue;
-      const step = await poll(p);
-      if (step === 'done') return true;
-      if (step === 'failed') return false;
+      await sleep(Math.min(p.intervalMs, remaining));
+      if ((await read())?.deviceCode !== p.deviceCode || Date.now() >= p.expiresAt) continue;
+
+      const result = await post('/api/oauth/token', { grant_type: GRANT_TYPE, device_code: p.deviceCode }).catch(() => null);
+      // Cancellation or a newer request can also arrive during the network round trip.
+      if ((await read())?.deviceCode !== p.deviceCode || Date.now() >= p.expiresAt) continue;
+      if (!result || result.res.status >= 500) {
+        await write({ ...p, intervalMs: Math.min(60_000, p.intervalMs * 2) });
+        continue;
+      }
+      const { res, data } = result;
+      if (res.status === 429 || data.error === 'slow_down') {
+        const retry = Number(res.headers?.get('Retry-After')) || 0;
+        await write({ ...p, intervalMs: Math.max(p.intervalMs + 5000, retry * 1000) });
+        continue;
+      }
+      if (data.error === 'authorization_pending') continue;
+      if (res.ok && data.scope === SCOPE && data.access_token && data.refresh_token) {
+        await finishSignIn(data, CLIENT_ID);
+        return true;
+      }
+      await write({ error: ERRORS[data.error] || 'Sign-in failed. Start again.' });
+      return false;
     }
   })().finally(() => {
     polling = null;

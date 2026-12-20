@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { CODE_KEY, getCodeSignIn } from '../lib/code-login';
+import { getCodeSignIn } from '../lib/code-login';
 import {
+  CODE_KEY,
   ERROR_KEY,
   PENDING_KEY,
   TOKENS_KEY,
@@ -23,27 +24,31 @@ import {
 const UNKNOWN_USER = { id: null, email: '' };
 
 let watching = false;
+let revision = 0;
 
 export const useAuthStore = create((set, get) => ({
   user: null,
   loading: true,
   /** A sign-in tab is open and has not come back yet. */
   pending: false,
-  /** A CLI code waiting for approval: { userCode, verificationUrl, expiresAt, error }. */
+  starting: false,
+  /** Device confirmation while the background worker waits for approval. */
   code: null,
   error: null,
 
   /** Read the stored sign-in and keep following it. */
   initialize: async () => {
     const sync = async () => {
+      const current = ++revision;
       const signedIn = await isSignedIn();
-      set({
+      const snapshot = {
         user: signedIn ? (await getUser()) || UNKNOWN_USER : null,
         pending: signedIn ? false : await isPending(),
         code: signedIn ? null : await getCodeSignIn(),
         error: await getError(),
         loading: false,
-      });
+      };
+      if (current === revision) set(snapshot);
       return signedIn;
     };
 
@@ -68,23 +73,15 @@ export const useAuthStore = create((set, get) => ({
 
   /** Open "Sign in with ThreatCrush" in a tab. */
   login: async () => {
-    set({ error: null, pending: true });
+    if (get().starting) return;
+    set({ error: null, starting: true });
     try {
       const response = await chrome.runtime.sendMessage({ type: 'OAUTH_START' });
       if (!response?.ok) set({ pending: false, error: response?.error || 'Could not start sign-in.' });
     } catch (error) {
       set({ pending: false, error: error?.message || 'Could not start sign-in.' });
-    }
-  },
-
-  /** Show a short code to approve at threatcrush.com, as `threatcrush login` does. */
-  loginWithCode: async () => {
-    set({ error: null });
-    try {
-      const response = await chrome.runtime.sendMessage({ type: 'CODE_START' });
-      if (!response?.ok) set({ error: response?.error || 'Could not start sign-in.' });
-    } catch (error) {
-      set({ error: error?.message || 'Could not start sign-in.' });
+    } finally {
+      set({ starting: false });
     }
   },
 
@@ -94,11 +91,14 @@ export const useAuthStore = create((set, get) => ({
   },
 
   logout: async () => {
+    // Revocation can finish after a new login has started. Never clear the
+    // new approval code when the previous account's request returns.
+    ++revision;
+    set({ user: null, pending: false, code: null, error: null });
     try {
       await signOut();
     } catch (error) {
       console.error('[ThreatCrush] Logout error:', error);
     }
-    set({ user: null, pending: false, code: null, error: null });
   },
 }));
