@@ -15,10 +15,10 @@ export function smshubSeverity(severity: string | undefined): "info" | "warning"
 
 /**
  * One incident page to a phone. smshub's alert API first (SMSHUB_API_KEY:
- * POST /api/v1/alerts), which texts when the account has a number that can
- * deliver SMS and otherwise, and always for critical, calls and reads the
- * message. Then Telnyx SMS directly (TELNYX_API_KEY + TELNYX_PHONE_NUMBER)
- * when smshub is not set up or fails. Never throws.
+ * POST /api/v1/alerts), which texts from our own SIM cards and, when it cannot
+ * text and always for critical, calls and reads the message. Telnyx SMS
+ * directly (TELNYX_API_KEY + TELNYX_PHONE_NUMBER) only when smshub is not set
+ * up or fails, and never for a message that mentions crypto. Never throws.
  */
 export async function sendIncidentSms(
   to: string,
@@ -40,29 +40,21 @@ export async function sendIncidentSms(
       const text = await res.text().catch(() => "");
       if (res.ok) {
         let channels: string[] = [];
+        let failed: string | null = null;
         try {
-          channels = (JSON.parse(text) as { alert?: { channels?: string[] } }).alert?.channels ?? [];
+          const alert = (JSON.parse(text) as { alert?: { channels?: string[]; status?: string; error?: string | null } }).alert;
+          channels = alert?.channels ?? [];
+          if (alert?.status === "failed") failed = alert.error || "nothing went out";
         } catch {
           // a 2xx without a JSON body still went out
         }
-        if (channels.includes("call") && !channels.includes("sms") && isTelnyxConfigured()) {
-          try {
-            // SMSHub can successfully place a call when its sender line is not
-            // registered for texting. Preserve that call, then deliver the
-            // text from ThreatCrush's configured Telnyx line.
-            await sendTelnyxSms(to, message);
-            return { ok: true, provider: "smshub", detail: "smshub call; Telnyx SMS sent" };
-          } catch (err) {
-            return {
-              ok: true,
-              provider: "smshub",
-              detail: `smshub call; Telnyx SMS failed: ${(err as Error).message.slice(0, 300)}`,
-            };
-          }
-        }
-        return { ok: true, provider: "smshub", detail: channels.length ? `smshub ${channels.join("+")}` : "smshub" };
+        // smshub decides how the page goes out: a text from one of our own SIM
+        // cards, a call, or both. Telnyx is not asked to text on top of that.
+        if (!failed) return { ok: true, provider: "smshub", detail: channels.length ? `smshub ${channels.join("+")}` : "smshub" };
+        errors.push(`smshub: ${failed.slice(0, 160)}`);
+      } else {
+        errors.push(`smshub HTTP ${res.status}${text ? `: ${text.slice(0, 160)}` : ""}`);
       }
-      errors.push(`smshub HTTP ${res.status}${text ? `: ${text.slice(0, 160)}` : ""}`);
     } catch (err) {
       errors.push(`smshub: ${(err as Error).message}`);
     }
