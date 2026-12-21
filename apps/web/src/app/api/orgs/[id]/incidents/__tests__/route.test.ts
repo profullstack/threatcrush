@@ -134,11 +134,12 @@ describe("POST /api/orgs/[id]/incidents", () => {
     const text = JSON.parse(h.sms[0].body).message as string;
     expect(text).toMatch(/^\[ThreatCrush HIGH\] Solana wallet drained on box1: Full-balance sweep 12 minutes after a new SSH key\. 1 finding\. https:\/\/.+\/ic\/[0-9]{6}$/);
     expect(text.length).toBeLessThanOrEqual(320);
-    expect(h.telnyx).toEqual([{ to: "+15550000001", text }]);
+    // smshub placed the page; ThreatCrush adds no Telnyx text of its own (and this one mentions crypto).
+    expect(h.telnyx).toEqual([]);
     const rows = h.db.tables.incident_notifications;
     expect(rows.filter((r) => r.user_id === U.muted)).toHaveLength(0);
     expect(rows.find((r) => r.user_id === U.reader && r.channel === "sms")).toMatchObject({ status: "skipped", detail: "phone not verified" });
-    expect(rows.find((r) => r.user_id === U.writer && r.channel === "sms")).toMatchObject({ status: "sent", detail: "smshub call; Telnyx SMS sent" });
+    expect(rows.find((r) => r.user_id === U.writer && r.channel === "sms")).toMatchObject({ status: "sent", detail: "smshub call" });
     expect(rows.find((r) => r.user_id === U.reader && r.channel === "email")).toMatchObject({ status: "skipped" });
     expect(h.db.tables.incidents[0].last_notified_at).toBeTruthy();
   });
@@ -327,7 +328,7 @@ describe("notify", () => {
     }
     await notifyIncident({ id: "critical-1", org_id: ORG, team_id: TEAM, title: "critical", severity: "critical", host: null, summary: "", findings_count: 0 }, h.db);
     expect(h.sms).toHaveLength(1);
-    expect(h.telnyx).toHaveLength(1);
+    expect(h.telnyx).toHaveLength(0);
     expect(h.db.tables.incident_notifications.find((r) => r.incident_id === "critical-1" && r.channel === "sms")).toMatchObject({ status: "sent" });
   });
 
