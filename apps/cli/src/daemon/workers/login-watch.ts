@@ -30,7 +30,7 @@ import { keyFingerprint } from '../../core/privileges/index.js';
  *
  * Alerts carry the user, address, auth method and key fingerprint. With
  * `auto_response = true` (default off) a high/critical one also bans the
- * address (even though it logged in) and kills that user's sshd sessions from
+ * address for `max_ban` (even though it logged in) and kills that user's sshd sessions from
  * it, unless `[remediation]` is in dry_run. Private, loopback, tailnet and
  * protected addresses are never acted on, and never alerted as sensitive.
  *
@@ -315,6 +315,8 @@ export const LOGIN_REMEDIATION: RuleRemediation = {
   // The login itself marked the address as an operator's; only our own
   // configured addresses may protect it from this ban.
   override_operator_protection: true,
+  // A working stolen key is not a password guess: no 5-minute first offence.
+  max_ban: true,
 };
 
 const SEVERITY_RANK: Record<EventSeverity, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };

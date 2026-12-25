@@ -127,6 +127,11 @@ describe("renderUnit", () => {
     }
   });
 
+  it("grants CAP_SYS_PTRACE for [login_watch] auto_response, once", () => {
+    expect(unitExtraCapabilities({ containWriter: false, edrEbpf: false, loginResponse: true })).toEqual(["CAP_SYS_PTRACE"]);
+    expect(unitExtraCapabilities({ containWriter: true, edrEbpf: false, loginResponse: true })).toEqual(["CAP_SYS_PTRACE"]);
+  });
+
   it("grants CAP_BPF and CAP_PERFMON only when [edr] uses the eBPF source", () => {
     // bpftrace under the base set exits with "Missing CAP_BPF capability".
     expect(unitExtraCapabilities({ containWriter: false, edrEbpf: false })).toEqual([]);

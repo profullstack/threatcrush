@@ -200,7 +200,7 @@ describe('LoginWatch', () => {
   it('auto_response bans (via remediation) and kills the session', () => {
     const { bus, published, killed } = watch({ autoResponse: true });
     bus.emit('event', accepted('root', PROXY));
-    expect(published[0].details?.remediation).toMatchObject({ action: 'block', ban_on_login: true, override_operator_protection: true });
+    expect(published[0].details?.remediation).toMatchObject({ action: 'block', ban_on_login: true, override_operator_protection: true, max_ban: true });
     expect(killed).toEqual([4100]);
   });
 
