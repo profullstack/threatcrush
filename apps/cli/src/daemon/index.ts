@@ -25,6 +25,7 @@ import { LightningWatch } from './workers/lightning-watch.js';
 import { DockerLogsWatch, dockerLogsSettings } from './workers/docker-logs.js';
 import { PostgresShellWatch, postgresShellSettings } from './workers/postgres-shell.js';
 import { LoginWatch, loginWatchSettings } from './workers/login-watch.js';
+import { isProtected } from './firewall/protected.js';
 import { TorExitList } from '../core/tor-exits.js';
 import { TorExitBlockEnforcer } from './firewall/tor-block.js';
 import { RuleEngine } from './rules/engine.js';
@@ -207,7 +208,14 @@ export async function runDaemon(): Promise<void> {
   // `[ssh_context]`: the full story of each accepted login (key line and
   // options, address enrichment, failures before it, ci-deploy, session).
   // Accepted logins wait for it (a few seconds at most) before the rules run.
-  const sshContext = new SshLoginEnricher(sshContextSettings(config.ssh_context), { stateDir: PATHS.stateDir });
+  // Addresses the operator listed as theirs do not page for logging in. Only
+  // what is written down counts: an address remembered because it once logged
+  // in does not. A Tor exit still pages, from [login_watch].
+  const ourCidrs = loginWatchSettings(config.login_watch).trustedCidrs;
+  const sshContext = new SshLoginEnricher(sshContextSettings(config.ssh_context), {
+    stateDir: PATHS.stateDir,
+    trusted: (ip) => isProtected(ip, ourCidrs) || remediation.isFleetAddress(ip),
+  });
   sshContext.start();
   bus.on('sshd', (line) => sshContext.recordSshd(line));
   bus.on('event', (event) => {

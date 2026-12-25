@@ -125,6 +125,19 @@ describe('matchPostgresShell (fixture /proc trees)', () => {
     expect(matchPostgresShell(900, table(walBad), allow)).not.toBeNull();
   });
 
+  it("allows c0mpute's WAL archive and restore commands, and nothing added to them", () => {
+    const allow = postgresShellSettings().allow;
+    const hit = (cmd: string) => matchPostgresShell(900, table({ ...DEV2, 900: [510, 'sh', cmd] }), allow);
+    expect(hit('sh -c /app/archive.sh pg_wal/000000020000002100000029 000000020000002100000029')).toBeNull();
+    expect(hit('sh -c /app/archive.sh pg_wal/00000002.history 00000002.history')).toBeNull();
+    expect(hit('sh -c /app/archive.sh pg_wal/000000020000002100000029.00000028.backup 000000020000002100000029.00000028.backup')).toBeNull();
+    expect(hit('sh -c bun /app/replica.ts wal 000000010000046E00000069 pg_wal/RECOVERYXLOG')).toBeNull();
+    expect(hit('sh -c bun /app/replica.ts wal 00000002.history pg_wal/RECOVERYHISTORY')).toBeNull();
+    expect(hit('sh -c /app/archive.sh pg_wal/000000020000002100000029 000000020000002100000029; id')).not.toBeNull();
+    expect(hit('sh -c /app/archive.sh /etc/passwd x')).not.toBeNull();
+    expect(hit('sh -c bun /tmp/replica.ts wal 000000010000046E00000069 pg_wal/RECOVERYXLOG')).not.toBeNull();
+  });
+
   it('survives a parent loop', () => {
     const loop: Tree = { 10: [11, 'sh', 'sh'], 11: [10, 'bash', 'bash'] };
     expect(matchPostgresShell(10, table(loop))).toBeNull();

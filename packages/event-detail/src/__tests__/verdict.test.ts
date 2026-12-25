@@ -63,6 +63,26 @@ describe('computeVerdict', () => {
     expect(ctx({ source: { ip: '127.0.0.1', kind: 'loopback' }, session: undefined }).verdict.severity).toBe('low');
   });
 
+  describe('an address the operator listed as theirs', () => {
+    const plain = { found: true, type: 'ssh-ed25519', fingerprint: 'SHA256:x', comment: 'me@laptop', options: [], command: null, from: null, restrict: false };
+    const ours = { ip: OTHER_IP, kind: 'public' as const, trusted: true };
+
+    it('does not page for a key login, however the key is laid out', () => {
+      const v = ctx({ source: ours, key: { ...plain, in_root_and_user: true }, failures: { window_s: 600, total: 2, same_ip: 2, other_ips: 0 }, session: undefined }).verdict;
+      expect(v).toMatchObject({ level: 'internal', severity: 'low', reasons: ['trusted address'] });
+      expect(ctx({ source: ours, key: { found: false, fingerprint: 'SHA256:x' }, session: undefined }).verdict.severity).toBe('low');
+    });
+
+    it('still pages for the same login from anywhere else', () => {
+      expect(ctx({ source: { ip: OTHER_IP, kind: 'public' }, key: plain, session: undefined }).verdict.severity).toBe('critical');
+    });
+
+    it('still pages for a password, and flags a planted key', () => {
+      expect(ctx({ source: ours, auth_method: 'password', key: undefined, session: undefined }).verdict.severity).toBe('critical');
+      expect(ctx({ source: ours, key: { ...plain, suspicious_comment: true }, session: undefined }).verdict.level).toBe('suspicious');
+    });
+  });
+
   it('flags a password login from the internet', () => {
     const v = ctx({ auth_method: 'password', key: undefined, source: { ip: OTHER_IP, kind: 'public' }, session: undefined }).verdict;
     expect(v.severity).toBe('critical');

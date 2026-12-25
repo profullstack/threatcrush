@@ -209,7 +209,7 @@ function acceptedEvent(ip: string, fp: string, port = 33792): ThreatEvent {
   };
 }
 
-function enricher(over: Partial<Parameters<typeof sshContextSettings>[0]> = {}) {
+function enricher(over: Partial<Parameters<typeof sshContextSettings>[0]> = {}, trusted?: (ip: string) => boolean) {
   const gh = new GitHubActionsRanges({ fetchJson: async () => ({ actions: ['192.0.2.0/24'] }), load: () => null, save: () => {}, now: () => AT });
   const e = new SshLoginEnricher(sshContextSettings({ settle_ms: 0, ...over }), {
     keys: new AuthorizedKeysIndex(fakeIO()),
@@ -218,6 +218,7 @@ function enricher(over: Partial<Parameters<typeof sshContextSettings>[0]> = {}) 
     journal: async () => `${AT / 1000 + 1}.000000 web-1 ci-deploy[1]: ALLOW (deploy app 5addb4f2) repo=example/app from=${RUNNER} cmd=/srv/deploy-app.sh 5addb4f2`,
     own: () => new Set(),
     host: 'web-1',
+    ...(trusted ? { trusted } : {}),
     sleep: async () => {},
     now: () => AT,
   });
@@ -227,6 +228,15 @@ function enricher(over: Partial<Parameters<typeof sshContextSettings>[0]> = {}) 
 }
 
 describe('SshLoginEnricher', () => {
+  it('does not page for a login from an address the operator listed, and does for the same key elsewhere', async () => {
+    const ours = await enricher({}, (ip) => ip === SCANNER_B).enrich(acceptedEvent(SCANNER_B, 'SHA256:unlisted'));
+    expect(ours?.source).toMatchObject({ kind: 'public', trusted: true });
+    expect(ours?.verdict).toMatchObject({ level: 'internal', severity: 'low' });
+    const other = await enricher({}, (ip) => ip === SCANNER_B).enrich(acceptedEvent(SCANNER_A, 'SHA256:unlisted'));
+    expect(other?.source).not.toHaveProperty('trusted');
+    expect(['high', 'critical']).toContain(other?.verdict.severity);
+  });
+
   it('turns the motivating CI deploy into a likely-CI context', async () => {
     const e = enricher();
     const ev = acceptedEvent(RUNNER, DEPLOY_FP);
