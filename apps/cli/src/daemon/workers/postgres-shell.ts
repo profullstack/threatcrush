@@ -190,6 +190,20 @@ export function matchPostgresShell(pid: number, table: ProcTable, allow: RegExp[
   return null;
 }
 
+/**
+ * The title of the recovery ("startup") process, which runs restore_command and
+ * never a client's SQL. Whole-title match: a client backend's title always goes
+ * on to its host and command tag (`postgres: startup db 10.0.0.1(5) COPY`), so
+ * a role named `startup` does not pass.
+ */
+const RECOVERY_TITLE = new RegExp(
+  String.raw`^postgres: (?:[^\s:]+: )?startup(?: (?:recovering|waiting for) ${WAL_NAME})?$`,
+);
+
+export function isRecoveryTitle(cmdline: string): boolean {
+  return RECOVERY_TITLE.test(cmdline.trim());
+}
+
 // ─── Docker log line patterns ────────────────────────────────────────────────
 
 /** `sh: 1: curl: not found`, `/bin/bash: line 1: …`, `busybox: …`. Postgres's own lines start with its prefix, never this. */
@@ -356,11 +370,32 @@ export class PostgresShellWatch {
       }
       const hit = matchPostgresShell(e.pid, table, this.opts.settings.allow);
       if (!hit) continue;
+      if (this.isFinishedRestore(hit)) {
+        this.cmdlines.delete(key);
+        continue;
+      }
       this.alerted.add(key);
       const event = this.report(hit);
       out.push(event);
     }
     return out;
+  }
+
+  /**
+   * A restore_command shell that exited between the stat and cmdline reads: an
+   * exited process has an empty cmdline, so `allow_cmdline` cannot match it and
+   * a replica paged about its own WAL fetch (wiley, 2026-12-25). Only for a
+   * direct child of the recovery process that is really gone; under a client
+   * backend a blank shell still alerts.
+   */
+  private isFinishedRestore(hit: PostgresShellHit): boolean {
+    if (hit.proc.cmdline || hit.chain.length !== 1) return false;
+    if (!isRecoveryTitle(this.fs.cmdline(hit.postgres.pid) ?? '')) return false;
+    const text = this.fs.stat(hit.proc.pid);
+    const now = text ? parseProcStat(text) : null;
+    if (!text || !now || now.starttime !== hit.proc.starttime) return true;
+    const state = text.slice(text.lastIndexOf(')') + 2, text.lastIndexOf(')') + 3);
+    return state === 'Z' || state === 'X';
   }
 
   private report(hit: PostgresShellHit): ThreatEvent {
