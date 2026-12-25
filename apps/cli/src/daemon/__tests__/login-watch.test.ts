@@ -171,7 +171,7 @@ function accepted(user: string, ip: string, fp = 'SHA256:stolenKeyFingerprint'):
   };
 }
 
-function watch(opts: { autoResponse?: boolean; dryRun?: boolean; fleet?: string[]; keyFiles?: { mtime(p: string): number | null; read(p: string): string | null }; seen?: Record<string, Record<string, { first: string; last: string; count: number }>> } = {}) {
+function watch(opts: { autoResponse?: boolean; dryRun?: boolean; noFirewall?: boolean; fleet?: string[]; keyFiles?: { mtime(p: string): number | null; read(p: string): string | null }; seen?: Record<string, Record<string, { first: string; last: string; count: number }>> } = {}) {
   const bus = new EventEmitter() as EventEmitter & { publish(e: ThreatEvent): void };
   const published: ThreatEvent[] = [];
   bus.publish = (e) => published.push(e);
@@ -181,7 +181,7 @@ function watch(opts: { autoResponse?: boolean; dryRun?: boolean; fleet?: string[
     bus,
     settings: loginWatchSettings({ auto_response: opts.autoResponse }),
     tor: { has: (ip) => ip === TOR },
-    manager: { isFleetAddress: (ip) => (opts.fleet ?? []).includes(ip), status: () => ({ dry_run: opts.dryRun === true }) },
+    manager: { isFleetAddress: (ip) => (opts.fleet ?? []).includes(ip), status: () => ({ dry_run: opts.dryRun === true, no_firewall: opts.noFirewall === true }) },
     log: () => {},
     store: { load: () => opts.seen ?? null, save: (s) => { saved = JSON.parse(JSON.stringify(s)); } },
     readAccounts: () => ({ group: GROUP, passwd: PASSWD }),
@@ -228,6 +228,13 @@ describe('LoginWatch', () => {
     bus.emit('event', accepted('root', PROXY));
     expect(published[0].details?.remediation).toMatchObject({ action: 'block', ban_on_login: true, override_operator_protection: true, max_ban: true });
     expect(killed).toEqual([4100]);
+  });
+
+  it('ends the session where there is no firewall to ban with', () => {
+    const { bus, published, killed } = watch({ autoResponse: true, dryRun: true, noFirewall: true });
+    bus.emit('event', accepted('root', PROXY));
+    expect(killed).toContain(4100);
+    expect(published[0].message).toContain('cannot ban; killed sshd 4100');
   });
 
   it('auto_response does nothing in dry_run, or to our own addresses', () => {
