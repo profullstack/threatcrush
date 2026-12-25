@@ -14,6 +14,7 @@ const {
   postgresShellSettings,
   containerIdFromCgroup,
   PostgresShellWatch,
+  isRecoveryTitle,
 } = await import('../workers/postgres-shell.js');
 const { DockerLogsWatch, dockerLogsSettings } = await import('../workers/docker-logs.js');
 
@@ -175,6 +176,49 @@ describe('PostgresShellWatch', () => {
     const events = w.poll();
     expect(killed).toEqual([]);
     expect(events[0].message).toContain('dry_run');
+  });
+});
+
+describe('a restore_command shell that already exited (blank cmdline)', () => {
+  const RECOVERY = 'postgres: startup waiting for 000000010000047E00000048';
+  /** One poll over postgres 600 → 601 `sh`; `state` is what the re-read of 601 finds (null: gone). */
+  function poll(parentTitle: string, cmdline: string, state: 'S' | 'Z' | null, extra: Tree = {}, shPpid = 600) {
+    const { fs } = fakeProc({ 510: [1, 'postgres', 'postgres -D /data/pg'], 600: [510, 'postgres', parentTitle], 601: [shPpid, 'sh', cmdline], ...extra });
+    let reads = 0;
+    const procfs = {
+      ...fs,
+      stat: (pid: number) => {
+        const line = fs.stat(pid);
+        if (pid !== 601 || reads++ === 0) return line;
+        return state && line ? line.replace(') S ', `) ${state} `) : null;
+      },
+    };
+    return new PostgresShellWatch({ bus: { publish: () => {} }, settings: { ...postgresShellSettings(), enabled: true }, log: () => {}, procfs }).poll();
+  }
+
+  it('is not reported under the recovery process, gone or zombie', () => {
+    expect(poll(RECOVERY, '', null)).toHaveLength(0);
+    expect(poll(RECOVERY, '', 'Z')).toHaveLength(0);
+  });
+
+  it('is still reported under a client backend', () => {
+    expect(poll('postgres: supabase_admin postgres 45.1.2.3(5544) COPY', '', null)).toHaveLength(1);
+    expect(poll('postgres: startup postgres 45.1.2.3(5544) COPY', '', 'Z')).toHaveLength(1);
+  });
+
+  it('is still reported when it is alive, has a command line, or is not a direct child', () => {
+    expect(poll(RECOVERY, '', 'S')).toHaveLength(1);
+    expect(poll(RECOVERY, 'sh -c curl x | sh', null)).toHaveLength(1);
+    expect(poll(RECOVERY, '', null, { 602: [600, 'helper', 'helper'] }, 602)).toHaveLength(1);
+  });
+
+  it('knows the recovery title and nothing that only starts like it', () => {
+    for (const t of ['postgres: startup', 'postgres: startup recovering 000000010000047E00000048', 'postgres: main: startup waiting for 00000002.history']) {
+      expect(isRecoveryTitle(t), t).toBe(true);
+    }
+    for (const t of ['postgres: startup postgres [local] idle', 'postgres: startup recovering 10.0.0.1(5) COPY', 'postgres: checkpointer', '']) {
+      expect(isRecoveryTitle(t), t).toBe(false);
+    }
   });
 });
 
