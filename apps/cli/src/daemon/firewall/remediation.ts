@@ -217,6 +217,8 @@ export class RemediationManager {
    * add to the protected set but never take these out of it.
    */
   private pinned = new Set<string>();
+  /** Enforcing was asked for, but there is no firewall to enforce with (a container). */
+  private noFirewall = false;
   /** Operator address → last time seen (ms), persisted. */
   private operators: Record<string, number> = {};
   private expiryTimer: NodeJS.Timeout | null = null;
@@ -244,7 +246,10 @@ export class RemediationManager {
     this.pinned = new Set(this.protectedList);
 
     // A dry-run adapter cannot enforce whatever the config says.
-    if (this.adapter.enforces === false) this.config.dry_run = true;
+    if (this.adapter.enforces === false) {
+      this.noFirewall = !this.config.dry_run;
+      this.config.dry_run = true;
+    }
 
     this.loadState();
     this.refreshSshProtection();
@@ -618,6 +623,8 @@ export class RemediationManager {
   status(): {
     enabled: boolean;
     dry_run: boolean;
+    /** dry_run only because this machine has no firewall we can use, not because the operator chose it. */
+    no_firewall: boolean;
     backend: string;
     min_severity: string;
     banned: number;
@@ -628,6 +635,7 @@ export class RemediationManager {
     return {
       enabled: this.config.enabled,
       dry_run: this.config.dry_run,
+      no_firewall: this.noFirewall,
       backend: this.adapter.name,
       min_severity: this.config.min_severity,
       banned: this.blocklist.length,

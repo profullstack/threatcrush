@@ -361,7 +361,7 @@ export interface LoginWatchOptions {
   };
   settings: LoginWatchSettings;
   tor: { has(ip: string): boolean };
-  manager: { isFleetAddress(ip: string): boolean; status(): { dry_run: boolean } };
+  manager: { isFleetAddress(ip: string): boolean; status(): { dry_run: boolean; no_firewall?: boolean } };
   log: (line: string) => void;
   store?: SeenStore;
   /** /etc/group and /etc/passwd text. */
@@ -536,7 +536,10 @@ export class LoginWatch {
     let killed: number[] = [];
     let response: string | undefined;
     if (actable) {
-      if (this.opts.manager.status().dry_run) {
+      const status = this.opts.manager.status();
+      // A container without a firewall cannot ban, but it can end the session:
+      // only a dry_run the operator chose holds that back.
+      if (status.dry_run && !status.no_firewall) {
         response = 'dry_run: would ban and end the session';
       } else {
         killed = killSshSessions(user, ip, this.opts.killDeps);
@@ -546,7 +549,7 @@ export class LoginWatch {
             if (more.length) this.opts.log(`[login-watch] ${user} from ${ip} was still connected after ${ms / 1000}s: killed ${more.join(', ')}`);
           }, ms).unref?.();
         }
-        response = `banning; ${killed.length ? `killed sshd ${killed.join(', ')}` : 'no live session found'}`;
+        response = `${status.no_firewall ? 'no firewall here, cannot ban' : 'banning'}; ${killed.length ? `killed sshd ${killed.join(', ')}` : 'no live session found'}`;
       }
     }
 
