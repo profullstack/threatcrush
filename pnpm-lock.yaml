@@ -384,7 +384,7 @@ importers:
         version: 0.2.0
       '@profullstack/footer':
         specifier: latest
-        version: 0.4.0(react@19.3.1)
+        version: 0.9.1(react@19.3.1)
       '@profullstack/pluginstore':
         specifier: ^0.1.2
         version: 0.1.2
@@ -2446,8 +2446,8 @@ packages:
     resolution: {integrity: sha512-ImALhrAVZUnc0aqFW518WVZX895ffnLmChC/KXR6mPqONFinoLI2wwWASSN9n5wJrjsJShU6nTebrUXEX4GdCQ==}
     engines: {node: '>=20'}
 
-  '@profullstack/footer@0.4.0':
-    resolution: {integrity: sha512-EJZnMUQmWDi9Gzx6BAjogloeaPFFSSCHtHJuC9dsXiOz8M87hfn6Z+Zx9AMYWk8s6xemPrPlkXKGB3PZugkcEA==}
+  '@profullstack/footer@0.9.1':
+    resolution: {integrity: sha512-tyV7TIcvm8g5u22KjlBuMrUcHUtgEkucsfOEm4oW4pVu9P7Tk74KkDE9Kzk639r6tt4z4AWLWYs9/7cAkJFgNA==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -10310,7 +10310,7 @@ snapshots:
 
   '@profullstack/fleetbar@0.2.0': {}
 
-  '@profullstack/footer@0.4.0(react@19.3.1)':
+  '@profullstack/footer@0.9.1(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
