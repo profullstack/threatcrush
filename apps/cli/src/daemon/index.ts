@@ -152,20 +152,31 @@ export async function runDaemon(): Promise<void> {
   configureAttackDetection(config.detection);
 
   // Bounded history: without this the events table grew without limit (85 GB
-  // on dev2) and the daemon stopped answering. A few batches every minute
-  // catches up on a backlog without ever holding the daemon for long.
+  // on dev2) and the daemon stopped answering. Small batches with a pause
+  // between them: logins and attacks are handled while a backlog is cleared.
   const retentionSeconds = parseDuration(config.storage?.event_retention) ?? DEFAULT_EVENT_RETENTION_SECONDS;
   const maxEvents = config.storage?.max_events ?? DEFAULT_MAX_EVENTS;
-  const prune = () => {
+  let pruning = false;
+  const prune = async () => {
+    if (pruning) return;
+    pruning = true;
     try {
-      const n = pruneEvents({ retentionSeconds, maxEvents });
+      let n = 0;
+      for (let i = 0; i < 400; i++) {
+        const went = pruneEvents({ retentionSeconds, maxEvents, batch: 250, maxBatches: 1 });
+        if (!went) break;
+        n += went;
+        await new Promise((r) => setTimeout(r, 25));
+      }
       if (n) logLine(`[daemon] pruned ${n} events (keep ${config.storage?.event_retention ?? '14d'}, at most ${maxEvents})`);
     } catch (err) {
       logLine(`[daemon] event pruning failed: ${(err as Error).message}`);
+    } finally {
+      pruning = false;
     }
   };
-  setTimeout(prune, 5_000);
-  setInterval(prune, 60_000);
+  setTimeout(() => void prune(), 5_000);
+  setInterval(() => void prune(), 60_000);
 
   bus.on('event', (event: ThreatEvent) => {
     logLine(`[event] ${event.severity} ${event.module} ${event.message}`);

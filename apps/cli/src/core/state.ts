@@ -29,6 +29,9 @@ export function initStateDB(dbPath: string = '/var/lib/threatcrush/state.db'): D
   }
 
   db.pragma('journal_mode = WAL');
+  // With WAL this stays consistent through a crash and does not wait for the
+  // disk on every event; a power cut can lose the last moments of history.
+  db.pragma('synchronous = NORMAL');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS events (
@@ -165,6 +168,16 @@ export const DEFAULT_EVENT_RETENTION_SECONDS = 14 * 86_400;
 export const DEFAULT_MAX_EVENTS = 250_000;
 
 /**
+ * Events past the retention. Read from the timestamp index and nothing else:
+ * `ORDER BY id` here made SQLite walk the whole table to learn that nothing
+ * was old enough, every minute. With a busy disk that froze the daemon for up
+ * to 63 seconds, and a stranger's SSH login went unanswered meanwhile
+ * (seed.vienna, 2026-12-25).
+ */
+export const EXPIRED_EVENTS_SQL =
+  'SELECT id FROM events INDEXED BY idx_events_timestamp WHERE timestamp < ? ORDER BY timestamp LIMIT ?';
+
+/**
  * Deletes events older than the retention, and beyond the row cap, in small
  * batches so no single call holds the daemon for long. Returns how many went.
  * The file does not shrink (SQLite reuses the space), which is what we want:
@@ -181,7 +194,7 @@ export function pruneEvents(
   const maxBatches = opts.maxBatches ?? 20;
   const cutoff = new Date((opts.now ?? Date.now()) - retention * 1000).toISOString();
   const byAge = database.prepare(
-    `DELETE FROM events WHERE id IN (SELECT id FROM events WHERE timestamp < ? ORDER BY id LIMIT ?)`,
+    `DELETE FROM events WHERE id IN (${EXPIRED_EVENTS_SQL})`,
   );
   const lowest = database.prepare(`SELECT MIN(id) as lo, MAX(id) as hi FROM events`);
   const byCount = database.prepare(`DELETE FROM events WHERE id < ?`);
