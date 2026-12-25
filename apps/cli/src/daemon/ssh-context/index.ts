@@ -52,6 +52,8 @@ export interface SshContextDeps {
   net?: Pick<NetLookup, 'lookup'>;
   journal?: JournalRunner;
   own?: () => ReadonlySet<string>;
+  /** Whether the operator listed this address as theirs. */
+  trusted?: (ip: string) => boolean;
   host?: string;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -138,7 +140,7 @@ export class SshLoginEnricher {
         ...(method ? { auth_method: method } : {}),
         ...(port ? { port } : {}),
         ...(key ? { key } : {}),
-        source: { ip, kind, ...(net ?? {}) },
+        source: { ip, kind, ...(net ?? {}), ...(this.deps.trusted?.(ip) ? { trusted: true } : {}) },
         failures,
         session: {
           ...(ci ? { ci_deploy: ci } : {}),

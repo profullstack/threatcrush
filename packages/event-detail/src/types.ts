@@ -49,6 +49,8 @@ export interface SourceContext {
   asn?: number | null;
   as_org?: string | null;
   country?: string | null;
+  /** The operator listed this address as theirs (`trusted_login_cidrs`, the protected list or the fleet). */
+  trusted?: boolean;
 }
 
 export interface FailureContext {

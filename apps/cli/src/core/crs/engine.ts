@@ -70,7 +70,27 @@ export const COMMAND_WORD_RULE_IDS: ReadonlySet<number> = new Set([932260, 93234
 const PLAIN_WORDS = /^[\p{L}\p{N}][\p{L}\p{N} .,_+/-]*(?: & [\p{L}\p{N}][\p{L}\p{N} .,_+/-]*)*$/u;
 
 export function isPlainWords(value: string): boolean {
-  return value.length <= 200 && PLAIN_WORDS.test(value);
+  return value.length <= 2000 && PLAIN_WORDS.test(value);
+}
+
+/**
+ * Two more shapes the same rules misread, both free of shell syntax:
+ *
+ *   - a PostgREST array filter, `ov.{python,fastapi}` (ugig's own job search
+ *     raised a critical RCE an hour, 2026-12-25): one operator and one brace
+ *     pair around plain words, never `{a,b}` alone, which a shell expands;
+ *   - a link carried in a parameter, `?p=https://host/x?m=diff&b=3`. Every `&`
+ *     must start another `name=`, so `x&id` and `x&curl ...` still score.
+ */
+/** Unix command injection rules (932230/932235/932250/932280) that read the `&` or `{` in those shapes as a command separator. */
+const JOINED_COMMAND_RULE_IDS: readonly number[] = [932230, 932235, 932250, 932280];
+const POSTGREST_ARRAY = /^(?:not\.)?(?:ov|cs|cd)\.\{([^{}]*)\}$/;
+const PLAIN_LINK = /^(?:https?:\/\/[\w.-]+(?::\d+)?)?\/[\w.~%:@,+/-]*(?:\?[\w.~-]+=[\w.~%:@,+/-]*(?:&[\w.~-]+=[\w.~%:@,+/-]*)*)?$/;
+
+export function isPlainFilterOrLink(value: string): boolean {
+  if (value.length > 2000) return false;
+  const list = POSTGREST_ARRAY.exec(value);
+  return list ? isPlainWords(list[1]) : value.includes('?') && PLAIN_LINK.test(value);
 }
 
 /** What callers see as the attack type, from a rule's first recognised `attack-*` tag. */
@@ -276,6 +296,7 @@ class RequestContext {
     return parseArguments(query).map(({ name, value }) => {
       const ids = exclusions.filter((e) => e.arg === name && e.value.test(value)).flatMap((e) => e.ruleIds);
       if (isPlainWords(value)) ids.push(...COMMAND_WORD_RULE_IDS);
+      else if (isPlainFilterOrLink(value)) ids.push(...COMMAND_WORD_RULE_IDS, ...JOINED_COMMAND_RULE_IDS);
       return { value, cache: new Map(), ...(ids.length ? { excluded: new Set(ids) } : {}) };
     });
   }

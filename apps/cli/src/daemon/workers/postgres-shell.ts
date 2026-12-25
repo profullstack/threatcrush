@@ -45,6 +45,9 @@ export interface PostgresShellSettings {
   allow: RegExp[];
 }
 
+/** A WAL segment, backup label, partial or timeline history file name. */
+const WAL_NAME = String.raw`[0-9A-F]{8}(?:[0-9A-F]{16})?(?:\.[0-9A-F]{8}\.backup|\.history|\.partial)?`;
+
 /**
  * What postgres legitimately runs through a shell. Each pattern must match a
  * process's WHOLE command line, and none admits shell metacharacters, so
@@ -55,6 +58,9 @@ export const DEFAULT_ALLOW_CMDLINE = [
   String.raw`^(?:\S*/)?(?:ba|da)?sh (?:-c )?(?:\S*/)?pgsodium_getkey(?:\.sh)?$`,
   // WAL archiving/restore through the common tools.
   String.raw`^(?:\S*/)?(?:ba|da)?sh -c (?:\S*/)?(?:wal-g|wal-e|pgbackrest|barman-wal-archive|barman-wal-restore)\s[^;&|\x60$<>()]*$`,
+  // c0mpute's managed Postgres: the WAL archive_command and a replica's restore_command.
+  String.raw`^(?:\S*/)?sh -c /app/archive\.sh pg_wal/${WAL_NAME} ${WAL_NAME}$`,
+  String.raw`^(?:\S*/)?sh -c bun /app/replica\.ts wal ${WAL_NAME} pg_wal/RECOVERY(?:XLOG|HISTORY)$`,
 ];
 
 export function postgresShellSettings(section?: PostgresShellSection): PostgresShellSettings {
