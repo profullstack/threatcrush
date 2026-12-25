@@ -231,20 +231,49 @@ const realKillDeps: SessionKillDeps = {
   kill: (pid, signal) => { process.kill(pid, signal); },
 };
 
+/** Every process started by one of `roots`, at any depth, from `ps -eo pid=,ppid=`. */
+export function descendantsOf(psOutput: string, roots: number[]): number[] {
+  const children = new Map<number, number[]>();
+  for (const line of psOutput.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (m) children.set(Number(m[2]), [...(children.get(Number(m[2])) ?? []), Number(m[1])]);
+  }
+  const seen = new Set<number>(roots);
+  const queue = [...roots];
+  for (let p = queue.shift(); p !== undefined; p = queue.shift()) {
+    for (const c of children.get(p) ?? []) if (!seen.has(c)) { seen.add(c); queue.push(c); }
+  }
+  for (const r of roots) seen.delete(r);
+  return [...seen];
+}
+
 /**
- * SIGKILL `user`'s sshd session processes connected from `ip`. Only processes
- * whose title names the user (`sshd-session: anthony [priv]`, `sshd: anthony@pts/0`)
- * are touched, never the listener.
+ * SIGKILL `user`'s sshd session processes connected from `ip`, and everything
+ * they started. Only processes whose title names the user
+ * (`sshd-session: anthony [priv]`, `sshd: anthony@pts/0`) are picked, never
+ * the listener.
+ *
+ * A session is two sshd processes: a root monitor and the unprivileged child
+ * that holds the connection and runs the shell. Moments after the login only
+ * the monitor carries the user's name, and the child outlives it, so killing
+ * the monitor alone left the intruder logged in (seed.vienna, 2026-12-25).
  */
 export function killSshSessions(user: string, ip: string, deps: SessionKillDeps = realKillDeps): number[] {
   const out = deps.run('ss', ['-Htnp', 'state', 'established']);
   if (!out) return [];
-  const killed: number[] = [];
+  const sessions: number[] = [];
   const title = new RegExp(`^sshd(?:-session)?: ${user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:@|\\s|$)`);
   for (const pid of sshdPidsForPeer(out, ip)) {
     if (pid <= 1 || pid === process.pid) continue;
     const cmd = deps.cmdline(pid) ?? '';
     if (/listener|-D\b|\/usr\/sbin\/sshd/.test(cmd) || !title.test(cmd)) continue;
+    sessions.push(pid);
+  }
+  if (!sessions.length) return [];
+  const started = descendantsOf(deps.run('ps', ['-eo', 'pid=,ppid=']) ?? '', sessions);
+  const killed: number[] = [];
+  for (const pid of [...sessions, ...started]) {
+    if (pid <= 1 || pid === process.pid) continue;
     try { deps.kill(pid, 'SIGKILL'); killed.push(pid); } catch { /* gone */ }
   }
   return killed;
@@ -318,6 +347,9 @@ export const LOGIN_REMEDIATION: RuleRemediation = {
   // A working stolen key is not a password guess: no 5-minute first offence.
   max_ban: true,
 };
+
+/** When to look again for the session: it may not have been fully set up at the first kill. */
+export const KILL_RECHECK_MS = [1_000, 3_000, 10_000];
 
 const SEVERITY_RANK: Record<EventSeverity, number> = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 
@@ -508,6 +540,12 @@ export class LoginWatch {
         response = 'dry_run: would ban and end the session';
       } else {
         killed = killSshSessions(user, ip, this.opts.killDeps);
+        for (const ms of KILL_RECHECK_MS) {
+          setTimeout(() => {
+            const more = killSshSessions(user, ip, this.opts.killDeps);
+            if (more.length) this.opts.log(`[login-watch] ${user} from ${ip} was still connected after ${ms / 1000}s: killed ${more.join(', ')}`);
+          }, ms).unref?.();
+        }
         response = `banning; ${killed.length ? `killed sshd ${killed.join(', ')}` : 'no live session found'}`;
       }
     }

@@ -29,7 +29,7 @@ import { parseDuration } from '../firewall/backoff.js';
 
 export const PKG_NAME = '@profullstack/threatcrush';
 const REGISTRY = `https://registry.npmjs.org/${PKG_NAME}`;
-const DEFAULT_INTERVAL_MS = 6 * 3600_000;
+const DEFAULT_INTERVAL_MS = 3600_000;
 const DEFAULT_MIN_AGE_MS = 2 * 3600_000;
 const RETRY_AFTER_MS = 24 * 3600_000;
 
@@ -255,8 +255,8 @@ export class AutoUpdate {
   private schedule(ms: number): void {
     this.timer = setTimeout(() => {
       void this.check().finally(() => {
-        // Up to an hour of jitter on every interval, so boxes drift apart.
-        if (this.timer !== null) this.schedule(this.opts.settings.intervalMs + this.random() * 3600_000);
+        // Up to a quarter of the interval as jitter, so boxes drift apart.
+        if (this.timer !== null) this.schedule(this.opts.settings.intervalMs * (1 + this.random() / 4));
       });
     }, ms);
     this.timer.unref?.();
