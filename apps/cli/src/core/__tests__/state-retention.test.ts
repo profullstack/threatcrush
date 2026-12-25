@@ -3,6 +3,7 @@ import {
   initStateDB,
   insertEvent,
   pruneEvents,
+  EXPIRED_EVENTS_SQL,
   getEventCount,
   getThreatCount,
   getTopSources,
@@ -31,6 +32,11 @@ describe('events retention (the 85 GB state.db that starved the daemon)', () => 
 
   it('counts every event ever recorded without scanning the table', () => {
     expect(getEventCount()).toBe(60);
+  });
+
+  it('finds expired events in the index, never by scanning the table', () => {
+    const plan = initStateDB().prepare(`EXPLAIN QUERY PLAN ${EXPIRED_EVENTS_SQL}`).all('x', 1) as Array<{ detail: string }>;
+    expect(plan.map((p) => p.detail).join('; ')).toMatch(/^SEARCH events USING COVERING INDEX idx_events_timestamp/);
   });
 
   it('deletes events past the retention, oldest first, in batches', () => {
