@@ -113,14 +113,16 @@ export function renderUnit(
  * on. Each is granted only when its feature is enabled.
  *
  *   CAP_SYS_PTRACE         `[file_integrity] contain_writer`: read other users' /proc/<pid>/fd.
+ *                          `[login_watch] auto_response`: `ss -p` names no process without it,
+ *                          so the intruder's sshd session is never found or killed.
  *   CAP_BPF, CAP_PERFMON   `[edr]` with `source = "ebpf"` or `"auto"`: the daemon runs
  *                          bpftrace as a child, and loading a tracing program needs both.
  *                          Without them bpftrace exits with "Missing CAP_BPF capability"
  *                          and the daemon falls back to auditd, or to nothing.
  */
-export function unitExtraCapabilities(opts: { containWriter: boolean; edrEbpf: boolean }): string[] {
+export function unitExtraCapabilities(opts: { containWriter: boolean; edrEbpf: boolean; loginResponse?: boolean }): string[] {
   return [
-    ...(opts.containWriter ? ['CAP_SYS_PTRACE'] : []),
+    ...(opts.containWriter || opts.loginResponse ? ['CAP_SYS_PTRACE'] : []),
     ...(opts.edrEbpf ? ['CAP_BPF', 'CAP_PERFMON'] : []),
   ];
 }
@@ -320,12 +322,15 @@ export async function installServiceCommand(): Promise<void> {
   // `[edr]` on the eBPF source runs bpftrace under this unit's capability set.
   const edr = edrSettings(loadConfig().edr);
   const edrEbpf = edr.enabled && edr.source !== 'auditd';
-  const extraCapabilities = unitExtraCapabilities({ containWriter, edrEbpf });
+  // `[login_watch] auto_response` finds the intruder's sshd session with `ss -p`.
+  const loginResponse = loadConfig().login_watch?.auto_response === true;
+  const extraCapabilities = unitExtraCapabilities({ containWriter, edrEbpf, loginResponse });
   const unit = renderUnit(resolveTemplate(), { exec, binPath, configDir, historyPaths, extraCapabilities });
   writeFileSync(UNIT_PATH, unit, { mode: 0o644 });
   console.log(chalk.green(`  ✓ Installed unit file: ${UNIT_PATH}`));
   console.log(chalk.dim(`    ExecStart=${exec}`));
   if (containWriter) console.log(chalk.dim('    CAP_SYS_PTRACE granted for [file_integrity] contain_writer (reads /proc/<pid>/fd)'));
+  if (loginResponse) console.log(chalk.dim('    CAP_SYS_PTRACE granted for [login_watch] auto_response (finds the sshd session to end)'));
   if (edrEbpf) console.log(chalk.dim('    CAP_BPF and CAP_PERFMON granted for [edr] source = "ebpf" (bpftrace loads a tracing program)'));
 
   // A `latest` node is fine on its own: any node runs a CLI living outside it.
