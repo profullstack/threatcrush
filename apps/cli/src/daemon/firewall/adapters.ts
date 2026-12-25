@@ -1,4 +1,4 @@
-import { execSync, execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execSync, execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isIP } from 'node:net';
@@ -72,11 +72,22 @@ export class Fail2banAdapter implements FirewallAdapter {
     return result.status === 0;
   }
 
-  protected client(args: string[]): string {
-    return execFileSync('fail2ban-client', args, {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+  /**
+   * Asynchronous: the client takes about 0.3s, and run synchronously a burst of
+   * bans held the whole daemon (62s on seed.vienna, 2026-12-25).
+   */
+  protected client(args: string[]): string | Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile('fail2ban-client', args, { encoding: 'utf-8', timeout: 30_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
     });
+  }
+
+  /** Changes run one at a time, in the order asked for, so an unban never overtakes its ban. */
+  private queue: Promise<unknown> = Promise.resolve();
+  private inOrder<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn);
+    this.queue = next.catch(() => {});
+    return next;
   }
 
   /**
@@ -84,10 +95,10 @@ export class Fail2banAdapter implements FirewallAdapter {
    * we cannot, the error surfaces to the caller instead of a ban that silently
    * goes nowhere.
    */
-  private ensureJail(): void {
+  private async ensureJail(): Promise<void> {
     if (this.jailReady) return;
     try {
-      this.client(['status', this.jail]);
+      await this.client(['status', this.jail]);
       this.jailReady = true;
       return;
     } catch {
@@ -129,23 +140,25 @@ export class Fail2banAdapter implements FirewallAdapter {
     // (vienna, 2026-10-07). A full reload starts new jails and keeps the
     // existing jails' bans.
     try {
-      this.client(['reload', this.jail]);
+      await this.client(['reload', this.jail]);
     } catch {
-      this.client(['reload']);
+      await this.client(['reload']);
     }
     this.jailReady = true;
   }
 
   async block(ip: string): Promise<void> {
     assertBannableIp(ip);
-    this.ensureJail();
-    this.client(['set', this.jail, 'banip', ip]);
+    await this.inOrder(async () => {
+      await this.ensureJail();
+      await this.client(['set', this.jail, 'banip', ip]);
+    });
   }
 
   async unblock(ip: string): Promise<void> {
     assertBannableIp(ip);
     try {
-      this.client(['set', this.jail, 'unbanip', ip]);
+      await this.inOrder(async () => this.client(['set', this.jail, 'unbanip', ip]));
     } catch {
       // Not currently banned in this jail — the desired end state either way.
     }
@@ -160,10 +173,10 @@ export class Fail2banAdapter implements FirewallAdapter {
     // `get <jail> banned` exists from 0.11 and prints a Python list. Older
     // servers only have `status`, which prints a space-separated tail.
     try {
-      return parseBannedList(this.client(['get', this.jail, 'banned']));
+      return parseBannedList(await this.client(['get', this.jail, 'banned']));
     } catch {
       try {
-        const status = this.client(['status', this.jail]);
+        const status = await this.client(['status', this.jail]);
         const line = status.split('\n').find((l) => /Banned IP list:/i.test(l));
         if (!line) return [];
         return line.split(':').slice(1).join(':').trim().split(/\s+/).filter((s) => isIP(s) !== 0);
