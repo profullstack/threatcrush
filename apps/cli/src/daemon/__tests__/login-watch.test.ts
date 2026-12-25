@@ -143,6 +143,20 @@ describe('journal baseline + ss parsing', () => {
     expect(killed).toEqual([4100, 4120]);
     expect(killSshSessions('anthony', PROXY, { run: () => `0 0 a:22 ${PROXY}:1 users:(("sshd-session",pid=4100,fd=4))`, cmdline: () => 'sshd-session: root [priv]', kill: () => { throw new Error('no'); } })).toEqual([]);
   });
+
+  it("kills the monitor's child and shell even when only the monitor names the user yet", () => {
+    const killed: number[] = [];
+    const out = killSshSessions('root', PROXY, {
+      run: (cmd) => (cmd === 'ps'
+        ? '      1       0\n   4130       1\n   4100    4130\n   4120    4100\n   4121    4120\n   4122    4121\n   5000    4130\n'
+        : `0 0 10.0.0.5:22 ${PROXY}:5555 users:(("sshd-session",pid=4100,fd=4))`),
+      cmdline: () => 'sshd-session: root [priv]',
+      kill: (pid) => { killed.push(pid); },
+    });
+    expect(out).toEqual([4100, 4120, 4121, 4122]);
+    expect(killed).not.toContain(4130);
+    expect(killed).not.toContain(5000);
+  });
 });
 
 function accepted(user: string, ip: string, fp = 'SHA256:stolenKeyFingerprint'): ThreatEvent {
@@ -184,6 +198,18 @@ function watch(opts: { autoResponse?: boolean; dryRun?: boolean; fleet?: string[
 }
 
 describe('LoginWatch', () => {
+  it('looks again for the session after the first kill', () => {
+    vi.useFakeTimers();
+    try {
+      const { bus, killed } = watch({ autoResponse: true });
+      bus.emit('event', accepted('root', PROXY));
+      const first = killed.length;
+      expect(first).toBeGreaterThan(0);
+      vi.advanceTimersByTime(10_000);
+      expect(killed.length).toBe(first * 4);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('alerts on root from a proxy with the key fingerprint and IP, without banning by default', () => {
     const { bus, published, killed } = watch();
     bus.emit('event', accepted('root', PROXY));

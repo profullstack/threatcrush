@@ -119,7 +119,7 @@ describe('installPlan', () => {
 
 describe('updateSettings', () => {
   it('is on by default and off by config or env', () => {
-    expect(updateSettings(undefined, {})).toEqual({ enabled: true, intervalMs: 6 * HOUR, minAgeMs: 2 * HOUR, allowMajor: false });
+    expect(updateSettings(undefined, {})).toEqual({ enabled: true, intervalMs: HOUR, minAgeMs: 2 * HOUR, allowMajor: false });
     expect(updateSettings({ auto: false }, {}).enabled).toBe(false);
     expect(updateSettings(undefined, { THREATCRUSH_AUTO_UPDATE: '0' }).enabled).toBe(false);
     expect(updateSettings({ interval: '1m', min_age: '0s' }, {})).toMatchObject({ intervalMs: 15 * 60_000, minAgeMs: 0 });
