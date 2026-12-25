@@ -392,9 +392,28 @@ export class RemediationManager {
     }
     // Already contained. The ladder climbs on the *next* offence after this
     // ban expires, not on every packet that arrives while it is in force.
-    if (this.blocklist.some((b) => b.ip === ip)) return;
+    // Except a stranger who logged in (`max_ban`) while serving a short ban:
+    // that one is lengthened.
+    const maxBan = remediation?.max_ban === true;
+    const current = this.blocklist.find((b) => b.ip === ip);
+    if (current && !(maxBan && current.expires_at < Date.now() + this.config.max_ban_seconds * 900)) return;
+    // Being banned right now: a scanner's burst is one offence and one ban, not
+    // one per request (215 bans of one address in a minute, 2026-12-25).
+    if (this.banning.has(ip) && !maxBan) return;
+    if (!maxBan) this.banning.add(ip);
+    try {
+      await this.banForDetection(event, ip, remediation, strict);
+    } finally {
+      if (!maxBan) this.banning.delete(ip);
+    }
+  }
 
-    if (this.config.spare_verified_crawlers) {
+  /** Addresses with an automatic ban on its way to the firewall. */
+  private readonly banning = new Set<string>();
+
+  private async banForDetection(event: ThreatEvent, ip: string, remediation: RuleRemediation | undefined, strict: boolean): Promise<void> {
+    // Whoever logged in is not a crawler, and a DNS lookup must not delay that ban.
+    if (this.config.spare_verified_crawlers && !remediation?.max_ban) {
       const crawler = await this.verifyCrawler(ip);
       if (crawler) {
         this.logLine(`[remediation] not banning ${ip}: verified crawler ${crawler} (${event.message})`);
@@ -475,6 +494,11 @@ export class RemediationManager {
         });
         return { ok: false, error: message };
       }
+    }
+
+    // Banned while this one was on its way: never shorten or double-count it.
+    if (!opts.ttlSeconds && this.blocklist.some((b) => b.ip === ip)) {
+      return { ok: false, error: `${ip} is already banned` };
     }
 
     const strike = recordStrike(this.strikes, ip, now, this.config.strike_memory_seconds);
