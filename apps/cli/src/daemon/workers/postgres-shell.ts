@@ -297,12 +297,17 @@ export function containerIdFromCgroup(text: string | null): string | undefined {
   return m ? m[1].slice(0, 12) : undefined;
 }
 
+/** Polls a live, blank-cmdline restore shell is re-read before it is reported. */
+export const BLANK_RESTORE_POLLS = 2;
+
 export class PostgresShellWatch {
   private timer: NodeJS.Timeout | null = null;
   private fs: ProcFs;
   /** pid:starttime of processes already reported, so one shell alerts once. */
   private alerted = new Set<string>();
   private cmdlines = new Map<string, string>();
+  /** pid:starttime → polls a live, blank restore shell has been held back (see isBlankRestore). */
+  private deferred = new Map<string, number>();
 
   constructor(private opts: {
     bus: { publish(event: ThreatEvent): void };
@@ -343,6 +348,7 @@ export class PostgresShellWatch {
     // Forget processes that are gone.
     for (const k of this.alerted) if (!live.has(k)) this.alerted.delete(k);
     for (const k of this.cmdlines.keys()) if (!live.has(k)) this.cmdlines.delete(k);
+    for (const k of this.deferred.keys()) if (!live.has(k)) this.deferred.delete(k);
 
     const table: ProcTable = {
       get: (pid) => entries.get(pid),
@@ -374,6 +380,11 @@ export class PostgresShellWatch {
         this.cmdlines.delete(key);
         continue;
       }
+      if (this.holdBlankRestore(hit, key)) {
+        this.cmdlines.delete(key);
+        continue;
+      }
+      this.deferred.delete(key);
       this.alerted.add(key);
       const event = this.report(hit);
       out.push(event);
@@ -396,6 +407,24 @@ export class PostgresShellWatch {
     if (!text || !now || now.starttime !== hit.proc.starttime) return true;
     const state = text.slice(text.lastIndexOf(')') + 2, text.lastIndexOf(')') + 3);
     return state === 'Z' || state === 'X';
+  }
+
+  /**
+   * A LIVE restore_command shell with a blank cmdline: execve sets comm to `sh`
+   * before the loader fills in argv, and an exiting process drops its argv
+   * before it turns zombie. Both windows paged on wiley's replica on 2026-12-26
+   * even with isFinishedRestore. Hold it back and re-read the cmdline on the
+   * next polls (then allow_cmdline decides); a shell still blank after
+   * BLANK_RESTORE_POLLS polls is reported. Only for a direct child of the
+   * recovery process; under a client backend nothing is held back.
+   */
+  private holdBlankRestore(hit: PostgresShellHit, key: string): boolean {
+    if (hit.proc.cmdline || hit.chain.length !== 1) return false;
+    if (!isRecoveryTitle(this.fs.cmdline(hit.postgres.pid) ?? '')) return false;
+    const n = this.deferred.get(key) ?? 0;
+    if (n >= BLANK_RESTORE_POLLS) return false;
+    this.deferred.set(key, n + 1);
+    return true;
   }
 
   private report(hit: PostgresShellHit): ThreatEvent {
