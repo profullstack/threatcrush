@@ -10,7 +10,7 @@ import {
 } from '../restart.js';
 
 function facts(over: Partial<RestartFacts> = {}): RestartFacts {
-  return { mode: 'system', pid: 4242, booted: true, unitMainPid: () => 4242, ...over };
+  return { mode: 'system', pid: 4242, booted: true, unitMainPid: () => 4242, startedBySystemd: true, ...over };
 }
 
 describe('restartPlan', () => {
@@ -28,7 +28,7 @@ describe('restartPlan', () => {
   // The bug: a root daemon in a container. `systemctl` is often installed there
   // and does nothing, so being root must never be read as "systemd runs me".
   it('hands over to a successor for a root daemon where systemd is not PID 1', () => {
-    expect(restartPlan(facts({ booted: false }))).toEqual({ kind: 'successor' });
+    expect(restartPlan(facts({ booted: false, startedBySystemd: false }))).toEqual({ kind: 'successor' });
   });
 
   it('does not even ask systemctl when systemd is not booted', () => {
@@ -37,13 +37,25 @@ describe('restartPlan', () => {
     expect(asked).toBe(0);
   });
 
-  it('hands over to a successor when systemd is up but another process is the unit (a hand-started daemon)', () => {
+  it('hands over to a successor when systemd is up but did not start this daemon (a hand-started one)', () => {
+    expect(restartPlan(facts({ unitMainPid: () => 999, startedBySystemd: false }))).toEqual({ kind: 'successor' });
+    expect(restartPlan(facts({ unitMainPid: () => null, startedBySystemd: false }))).toEqual({ kind: 'successor' });
+  });
+
+  // A loaded box can fail to answer `systemctl show` in time. Exiting 0 on that
+  // guess would leave no daemon under Restart=on-failure.
+  it('still asks systemd when systemd started this process but the unit lookup gave no answer', () => {
+    expect(restartPlan(facts({ unitMainPid: () => null }))).toEqual({ kind: 'systemctl', argv: ['systemctl', 'restart', 'threatcrushd'] });
+    expect(restartPlan(facts({ mode: 'user', unitMainPid: () => null })))
+      .toEqual({ kind: 'systemctl', argv: ['systemctl', '--user', 'restart', 'threatcrushd'] });
+  });
+
+  it('hands over to a successor when another process is known to be the unit, whoever started this one', () => {
     expect(restartPlan(facts({ unitMainPid: () => 999 }))).toEqual({ kind: 'successor' });
-    expect(restartPlan(facts({ unitMainPid: () => null }))).toEqual({ kind: 'successor' });
   });
 
   it('stays up as PID 1 of a container, where exiting stops the container', () => {
-    const plan = restartPlan(facts({ pid: 1, booted: false }));
+    const plan = restartPlan(facts({ pid: 1, booted: false, startedBySystemd: false }));
     expect(plan.kind).toBe('none');
     expect(plan.kind === 'none' && plan.reason).toMatch(/PID 1/);
   });

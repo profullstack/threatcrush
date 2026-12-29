@@ -19,7 +19,8 @@ import { existsSync } from 'node:fs';
  *
  * So the choice is made from who actually runs this process:
  *
- *   - systemd, when the `threatcrushd` unit's MainPID is this process: ask it.
+ *   - systemd, when the `threatcrushd` unit's MainPID is this process (or systemd
+ *     started us and could not be asked): ask it.
  *   - nobody we can ask: start a successor and shut down. The successor waits
  *     for this process to go, then gives a supervisor (a shell loop, runit, s6)
  *     a moment to start its own daemon. If one appears it bows out, so there
@@ -45,12 +46,18 @@ export interface RestartFacts {
   booted: boolean;
   /** MainPID of the daemon unit in the system manager, or the user's; null when unknown or not running. */
   unitMainPid: (userManager: boolean) => number | null;
+  /** systemd started this process (it sets `INVOCATION_ID` for everything a unit runs). */
+  startedBySystemd: boolean;
 }
 
 export function restartPlan(facts: RestartFacts): RestartPlan {
   if (facts.booted) {
     const user = facts.mode === 'user';
-    if (facts.unitMainPid(user) === facts.pid) {
+    const mainPid = facts.unitMainPid(user);
+    // No answer (a slow `systemctl show` on a loaded box) is not "no unit": a
+    // process systemd started must never take the successor path on a guess,
+    // because exiting 0 under `Restart=on-failure` would leave no daemon.
+    if (mainPid === facts.pid || (mainPid === null && facts.startedBySystemd)) {
       return { kind: 'systemctl', argv: ['systemctl', ...(user ? ['--user'] : []), 'restart', DAEMON_UNIT] };
     }
   }
@@ -75,7 +82,7 @@ export function readUnitMainPid(userManager: boolean): number | null {
     const r = spawnSync(
       'systemctl',
       [...(userManager ? ['--user'] : []), 'show', DAEMON_UNIT, '-p', 'MainPID', '--value'],
-      { encoding: 'utf-8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] },
+      { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] },
     );
     return r.status === 0 ? parseMainPid(r.stdout) : null;
   } catch {
@@ -84,7 +91,13 @@ export function readUnitMainPid(userManager: boolean): number | null {
 }
 
 export function currentRestartFacts(mode: 'system' | 'user'): RestartFacts {
-  return { mode, pid: process.pid, booted: existsSync('/run/systemd/system'), unitMainPid: readUnitMainPid };
+  return {
+    mode,
+    pid: process.pid,
+    booted: existsSync('/run/systemd/system'),
+    unitMainPid: readUnitMainPid,
+    startedBySystemd: Boolean(process.env.INVOCATION_ID),
+  };
 }
 
 /** The pid a successor was told to replace, or null for an ordinary start. */
