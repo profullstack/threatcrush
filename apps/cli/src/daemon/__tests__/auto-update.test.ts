@@ -7,6 +7,7 @@ import {
   AutoUpdate,
   PKG_NAME,
   installPlan,
+  installedVersion,
   isNewer,
   ownerOf,
   pickUpdate,
@@ -159,7 +160,7 @@ describe('AutoUpdate', () => {
       },
       now: () => NOW,
     });
-    return { updater, events, logs, runs, restarts: () => restarts, dir };
+    return { updater, events, logs, runs, restarts: () => restarts, dir, pkgRoot };
   }
 
   // These need the test's own uid to own the install, i.e. a POSIX box.
@@ -189,6 +190,47 @@ describe('AutoUpdate', () => {
     const second = await t.updater.check();
     expect(second).toContain('did not take');
     expect(t.runs).toHaveLength(1);
+  });
+
+  /** What `npm i -g` leaves behind: the package manifest and its entry point. */
+  function landOnDisk(pkgRoot: string, version: string, withEntry = true) {
+    writeFileSync(join(pkgRoot, 'package.json'), JSON.stringify({ name: PKG_NAME, version }));
+    if (withEntry) {
+      mkdirSync(join(pkgRoot, 'dist'), { recursive: true });
+      writeFileSync(join(pkgRoot, 'dist', 'index.js'), '');
+    }
+  }
+
+  // Seen on a desktop whose Node comes from mise: npm installed the release, then
+  // its reshim hook exited 127 ("mise: command not found") under systemd-run. The
+  // updater called that a failed install and the box stayed on the old version.
+  posix('restarts onto a release that is on disk even when the installer exits non-zero', async () => {
+    const t = setup(doc('0.13.32', 3 * HOUR), 127);
+    landOnDisk(t.pkgRoot, '0.13.32');
+    const result = await t.updater.check();
+    if (result.includes('no npm beside')) return;
+    expect(result).toBe('updated to 0.13.32');
+    expect(t.restarts()).toBe(1);
+    expect(t.logs.join('\n')).toContain('install of 0.13.32 exited 127, but 0.13.32 is on disk: treating it as installed');
+    expect(t.events.map((e) => e.message)).toEqual(['updating ThreatCrush 0.13.31 → 0.13.32']);
+  });
+
+  posix('still fails when the installer exits non-zero and the old version is what is on disk', async () => {
+    const t = setup(doc('0.13.32', 3 * HOUR), 127);
+    landOnDisk(t.pkgRoot, '0.13.31');
+    const result = await t.updater.check();
+    if (result.includes('no npm beside')) return;
+    expect(result).toContain('install of 0.13.32 failed (exit 127)');
+    expect(t.restarts()).toBe(0);
+  });
+
+  posix('does not trust a half-written install: the new manifest without its entry point', async () => {
+    const t = setup(doc('0.13.32', 3 * HOUR), 1);
+    landOnDisk(t.pkgRoot, '0.13.32', false);
+    const result = await t.updater.check();
+    if (result.includes('no npm beside')) return;
+    expect(result).toContain('install of 0.13.32 failed (exit 1)');
+    expect(t.restarts()).toBe(0);
   });
 
   posix('force ("Update now") skips min_age and the retry window, and can delay the restart', async () => {
@@ -238,5 +280,24 @@ describe('ownerOf', () => {
     writeFileSync(passwd, `root:x:0:0:root:/root:/bin/sh\nops:x:${uid}:${uid}::/home/ops-test:/bin/sh\n`);
     expect(ownerOf(dir, passwd)).toMatchObject({ uid, home: uid === 0 ? '/root' : '/home/ops-test' });
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+
+describe('installedVersion', () => {
+  it('reads the version of a complete install and null for anything less', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tc-installed-'));
+    try {
+      expect(installedVersion(dir)).toBeNull();
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ version: '0.26.14' }));
+      expect(installedVersion(dir)).toBeNull(); // no dist/index.js yet
+      mkdirSync(join(dir, 'dist'));
+      writeFileSync(join(dir, 'dist', 'index.js'), '');
+      expect(installedVersion(dir)).toBe('0.26.14');
+      writeFileSync(join(dir, 'package.json'), '{ not json');
+      expect(installedVersion(dir)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
