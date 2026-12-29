@@ -44,7 +44,8 @@ export class RemediationConsumer {
   constructor(
     private manager: ConsumerManager,
     // `restartDaemon` is how a dashboard-queued `restart` action restarts this
-    // process (systemctl restart in system mode). Scheduled a few seconds out
+    // process (through systemd when it runs us, else a successor process; see
+    // ../restart.ts). Scheduled a few seconds out
     // so the "executed" result is reported before the process dies — otherwise
     // the action stays `executing`, returns to `pending`, and restart-loops.
     private opts: {

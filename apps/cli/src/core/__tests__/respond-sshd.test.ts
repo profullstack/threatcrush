@@ -136,6 +136,7 @@ describe('apply script (run against files in a temp dir)', () => {
     ]);
     expect(out.results.get('r1')).toMatchObject({ ok: false });
     expect(existsSync(join(dir, 'link'))).toBe(true);
-    expect(out.results.get('p1')!.message).toMatch(/skipped: \d+\(node/);
+    // Node names its main thread: newer releases report `MainThread` as the process name.
+    expect(out.results.get('p1')!.message).toMatch(/skipped: \d+\((node|MainThread)/);
   });
 });
