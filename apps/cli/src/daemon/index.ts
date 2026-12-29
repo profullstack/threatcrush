@@ -4,7 +4,16 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { PATHS, ensureRuntimeDirs } from './paths.js';
-import { findRunningDaemon, removePidFile, writePidFile } from './pidfile.js';
+import { findRunningDaemon, isProcessAlive, removePidFile, writePidFile } from './pidfile.js';
+import {
+  awaitSuccession,
+  currentRestartFacts,
+  RESTART_FROM_ENV,
+  restartFrom,
+  restartPlan,
+  spawnSuccessor,
+  successionTimings,
+} from './restart.js';
 import { IpcServer } from './ipc-server.js';
 import { ModuleHost } from './module-host.js';
 import { AlertDispatcher } from './alerts/index.js';
@@ -97,6 +106,24 @@ function logLine(line: string): void {
 }
 
 export async function runDaemon(): Promise<void> {
+  // A successor (see ./restart.ts): the daemon that started us is on its way
+  // out. Wait for it, and step aside if a supervisor brings its own back first.
+  const replacing = restartFrom(process.env);
+  if (replacing !== null) {
+    delete process.env[RESTART_FROM_ENV];
+    const succession = await awaitSuccession({
+      from: replacing,
+      isAlive: isProcessAlive,
+      runningDaemon: findRunningDaemon,
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      ...successionTimings(process.env),
+    });
+    if (!succession.start) {
+      logLine(`[daemon] restart: successor not needed, ${succession.reason}`);
+      process.exit(0);
+    }
+  }
+
   if (findRunningDaemon()) {
     console.error(`threatcrushd already running (pid file at ${PATHS.pidFile}).`);
     process.exit(1);
@@ -118,15 +145,30 @@ export async function runDaemon(): Promise<void> {
   const version = readVersion();
   logLine(`[daemon] starting threatcrushd v${version} mode=${PATHS.mode}`);
 
-  // Restart this daemon, used by the dashboard's "restart" action. Under systemd
-  // let the unit do it cleanly; otherwise re-exec a fresh daemon and exit.
+  // Restart this daemon: the dashboard's "restart" action, the last step of an
+  // auto-update, and SIGUSR2. Who is asked depends on who runs us; ./restart.ts
+  // has the reasoning. `shutdownForRestart` is set once `shutdown` exists.
+  let shutdownForRestart: (() => void) | null = null;
   const restartDaemon = (): void => {
-    if (PATHS.mode === 'system') {
-      spawn('systemctl', ['restart', 'threatcrushd'], { detached: true, stdio: 'ignore' }).unref();
-    } else {
-      spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'ignore' }).unref();
-      setTimeout(() => process.exit(0), 500).unref();
+    const plan = restartPlan(currentRestartFacts(PATHS.mode));
+    if (plan.kind === 'systemctl') {
+      logLine(`[daemon] restart: ${plan.argv.join(' ')}`);
+      const child = spawn(plan.argv[0], plan.argv.slice(1), { detached: true, stdio: 'ignore' });
+      child.on('error', (err) => logLine(`[daemon] restart failed: ${plan.argv[0]}: ${err.message}`));
+      child.unref();
+      return;
     }
+    if (plan.kind === 'none') {
+      logLine(`[daemon] restart skipped: ${plan.reason}`);
+      return;
+    }
+    logLine('[daemon] restart: no systemd unit runs this daemon, handing over to a new process');
+    spawnSuccessor((message) => logLine(`[daemon] restart failed: could not start the new process: ${message}`));
+    // The successor waits for this process to leave. Leave cleanly, and leave
+    // anyway if a worker hangs on the way out.
+    setTimeout(() => { removePidFile(); process.exit(0); }, 20_000).unref();
+    if (shutdownForRestart) shutdownForRestart();
+    else { removePidFile(); process.exit(0); }
   };
 
   // Checked before the state DB opens: on too old a Node the SQLite driver
@@ -524,6 +566,14 @@ export async function runDaemon(): Promise<void> {
   process.on('SIGINT', () => { void shutdown('SIGINT'); });
   process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
   process.on('SIGHUP', () => { void shutdown('SIGHUP'); });
+  shutdownForRestart = () => { void shutdown('restart'); };
+  // `kill -USR2 <pid>`: restart onto the code now on disk, whoever supervises us.
+  if (process.platform !== 'win32') {
+    process.on('SIGUSR2', () => {
+      logLine('[daemon] received SIGUSR2, restarting');
+      restartDaemon();
+    });
+  }
 
   // keep-alive
   setInterval(() => {}, 1 << 30);
