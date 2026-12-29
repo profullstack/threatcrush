@@ -93,6 +93,15 @@ describe("scanFiles", () => {
     const { findings } = await scanFiles([{ path: "x.bin", bytes: body }], { reputations: reps, domain: noDomain });
     expect(findings).toEqual([expect.objectContaining({ uri: `sha256:${h}`, val: "malware", evidence: "reputation:MalwareBazaar:AgentTesla" })]);
   });
+  it("does not label a file whose only malware listing is disputed", async () => {
+    // git's own HEAD file: listed by a sample corpus, shipped in hundreds of packages (c0mpute#1032).
+    const body = enc("ref: refs/heads/master\n");
+    const h = sha(body);
+    expect(h).toBe("f6f2b945f6c411b02ba3da9c7ace88dcf71b6af65ba2e0d89aa82900042b5a10");
+    const reps = async () => new Map([[h, { sha256: h, knownMalicious: null, malwareName: null, trust: null, fileName: "HEAD", disputed: "malshare.com lists it, but it ships in 376 known software packages" }]]);
+    const { findings } = await scanFiles([{ path: "HEAD", bytes: body }], { reputations: reps, domain: noDomain });
+    expect(findings).toEqual([]);
+  });
   it("checks only domains a file actively uses, and labels by the listing's reason", async () => {
     const asked: string[] = [];
     const domain = async (d: string) => {
