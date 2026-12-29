@@ -76,6 +76,11 @@ export interface HashReputation {
   trust: number | null;
   /** A file name the hash was seen under, for display only. */
   fileName: string | null;
+  /**
+   * Set when a malware corpus lists the hash but it also ships in known
+   * software, so the listing is not a verdict: `knownMalicious` stays null.
+   */
+  disputed?: string;
 }
 
 export interface AvSummary {

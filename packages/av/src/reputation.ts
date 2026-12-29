@@ -49,10 +49,23 @@ export async function lookupHashes(
   return out;
 }
 
+/** The EICAR test file: in NSRL like any published file, and still what an operator uses to test a refusal. */
+const EICAR_SHA256 = '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f';
+
 /**
  * Server side: CIRCL hashlookup (free, no key). Knows ~2 billion published
  * files (NSRL, distro packages) and flags some as KnownMalicious.
  * Returns null for an unknown hash or an error.
+ *
+ * `KnownMalicious` is a tag copied from a sample corpus (malshare.com), and
+ * corpora hold whatever was inside the archives people uploaded. When the same
+ * record says the file ships in known software (it has parent packages, or it
+ * comes from an NSRL set), the tag is a dispute, not a verdict: git's own
+ * `HEAD` file ("ref: refs/heads/master", 376 packages), a 43-byte spacer GIF
+ * (1,455 packages) and a `._.DS_Store` all carry it. Those come back with
+ * `knownMalicious: null` and `disputed` saying why, and no trust claim either
+ * way. A curated source (MalwareBazaar, VirusTotal) can still call the hash
+ * malware in `mergeReputation`.
  */
 export async function queryCircl(sha256: string, f: FetchLike = fetch): Promise<HashReputation | null> {
   if (!SHA256_RE.test(sha256)) return null;
@@ -62,13 +75,20 @@ export async function queryCircl(sha256: string, f: FetchLike = fetch): Promise<
     const j = (await res.json()) as Record<string, unknown>;
     const trust = typeof j['hashlookup:trust'] === 'number' ? (j['hashlookup:trust'] as number) : null;
     const km = typeof j.KnownMalicious === 'string' && j.KnownMalicious ? (j.KnownMalicious as string) : null;
+    const fileName = typeof j.FileName === 'string' ? (j.FileName as string) : null;
+    const parents = typeof j['hashlookup:parent-total'] === 'number' ? (j['hashlookup:parent-total'] as number) : 0;
+    const shipped = parents > 0 || (typeof j.db === 'string' && /^nsrl/i.test(j.db));
+    if (km && shipped && sha256.toLowerCase() !== EICAR_SHA256) {
+      const where = parents > 0 ? `${parents} known software package${parents === 1 ? '' : 's'}` : 'the NSRL known-software set';
+      return { sha256, knownMalicious: null, malwareName: null, trust: null, fileName, disputed: `${km} lists it, but it ships in ${where}` };
+    }
     return {
       sha256,
       knownMalicious: km,
       malwareName: null,
       // A KnownMalicious entry still carries a high trust from its NSRL parents; never report it as trusted.
       trust: km ? 0 : trust,
-      fileName: typeof j.FileName === 'string' ? (j.FileName as string) : null,
+      fileName,
     };
   } catch {
     return null;

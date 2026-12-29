@@ -248,6 +248,29 @@ describe('signatures + reputation', () => {
     expect(await queryCircl(h, missing)).toBeNull();
     expect(mergeReputation(h, [null, { sha256: h, knownMalicious: null, malwareName: null, trust: 80, fileName: null }, rep])?.knownMalicious).toBe('malshare.com');
   });
+  it('a corpus tag on a file that ships in known software is a dispute, not a verdict', async () => {
+    // The real CIRCL records behind three labels that refused clean sites (c0mpute#1032).
+    const head = 'f6f2b945f6c411b02ba3da9c7ace88dcf71b6af65ba2e0d89aa82900042b5a10'; // "ref: refs/heads/master\n"
+    const circl = (body: Record<string, unknown>) => (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
+    const rep = await queryCircl(head, circl({ KnownMalicious: 'malshare.com', FileName: './usr/share/doc/r-cran-devtools/tests/testthat/shallowRepo/HEAD', FileSize: '23', db: 'nsrl_legacy', 'hashlookup:parent-total': 376, 'hashlookup:trust': 100 }));
+    expect(rep).toMatchObject({ knownMalicious: null, trust: null, disputed: 'malshare.com lists it, but it ships in 376 known software packages' });
+    // No parents counted, but the record is from an NSRL set.
+    const nsrl = await queryCircl(head, circl({ KnownMalicious: 'malshare.com', db: 'nsrl_android', 'hashlookup:trust': 90 }));
+    expect(nsrl).toMatchObject({ knownMalicious: null, disputed: 'malshare.com lists it, but it ships in the NSRL known-software set' });
+    // A disputed file is neither malware nor trusted.
+    const scanned = await scan('HEAD', 'ref: refs/heads/master\n');
+    expect(applyReputation(scanned, rep!).verdict).toBe(scanned.verdict);
+    // A curated source still wins.
+    const mb = { sha256: head, knownMalicious: 'MalwareBazaar', malwareName: 'AgentTesla', trust: 0, fileName: null };
+    expect(mergeReputation(head, [rep, mb])?.knownMalicious).toBe('MalwareBazaar');
+    // A corpus-only hash with no known-software provenance is still malware.
+    const lone = await queryCircl(head, circl({ KnownMalicious: 'malshare.com', db: 'malshare' }));
+    expect(lone).toMatchObject({ knownMalicious: 'malshare.com', trust: 0 });
+    // EICAR is in NSRL too and stays flagged, so a refusal can be tested end to end.
+    const eicar = '275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f';
+    const e = await queryCircl(eicar, circl({ KnownMalicious: 'malshare.com', FileName: 'eicar.com', db: 'nsrl_legacy', 'hashlookup:parent-total': 15, 'hashlookup:trust': 100 }));
+    expect(e).toMatchObject({ knownMalicious: 'malshare.com', trust: 0 });
+  });
 });
 
 describe('web abuse rules (DIP-0036 labeler)', () => {
