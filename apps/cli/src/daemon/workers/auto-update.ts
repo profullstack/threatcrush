@@ -205,6 +205,19 @@ export interface AutoUpdateOptions {
   random?: () => number;
 }
 
+/**
+ * The version of the package now on disk under `pkgRoot`, or null when it
+ * cannot be read or its entry point is missing (a half-written install).
+ */
+export function installedVersion(pkgRoot: string): string | null {
+  try {
+    const version = (JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')) as { version?: unknown }).version;
+    return typeof version === 'string' && existsSync(join(pkgRoot, 'dist', 'index.js')) ? version : null;
+  } catch {
+    return null;
+  }
+}
+
 function defaultRun(argv: string[], env?: Record<string, string>): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(argv[0], argv.slice(1), {
@@ -316,8 +329,16 @@ export class AutoUpdate {
       const { code, output } = await this.run(plan.argv, plan.env);
       if (code !== 0) {
         const tail = output.trim().split('\n').slice(-3).join(' | ');
-        this.event(`auto-update to ${target} failed (exit ${code})`, { to: target, code, output: tail });
-        return this.note(`install of ${target} failed (exit ${code}): ${tail}`);
+        // The exit code is not the last word. A package manager can finish the
+        // install and still exit non-zero because of a hook that is not ours:
+        // mise's npm wrapper reshims afterwards, and with no `mise` on the
+        // transient unit's PATH that hook exits 127. The box then sat on the
+        // old version with the new one fully installed. What is on disk decides.
+        if (installedVersion(this.opts.pkgRoot) !== target) {
+          this.event(`auto-update to ${target} failed (exit ${code})`, { to: target, code, output: tail });
+          return this.note(`install of ${target} failed (exit ${code}): ${tail}`);
+        }
+        this.opts.log(`[update] install of ${target} exited ${code}, but ${target} is on disk: treating it as installed${tail ? ` (${tail})` : ''}`);
       }
       this.opts.log(`[update] ${target} installed; restarting onto it`);
       if (opts.restartDelayMs) setTimeout(() => this.opts.restartDaemon(), opts.restartDelayMs).unref?.();
