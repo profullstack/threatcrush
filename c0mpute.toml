@@ -6,14 +6,20 @@
 #
 # Not here: the detection coverage gate (it checks out a second repository), gitleaks and
 # npm audit (both informational in security.yml), and the credential scan.
+# `checkout = false`: a job fetches the commit under test from GitHub itself instead of
+# having the tree sent from the machine that starts it. The builder is on a slow link,
+# and a tree sent to it fails with "fetch the input pieces: no providers". The cost: a
+# job tests a pushed commit (C0MPUTE_SHA), never uncommitted changes.
 [ci]
 image = "node:22"
 timeout_secs = 3000
 
 # pr-checks.yml `Lint & Build`: its run steps, in order.
 [ci.jobs.lint-and-build]
+checkout = false
 memory_mb = 8192
 run = [
+  "git init -q . && git remote add origin https://github.com/profullstack/threatcrush.git && git fetch -q --depth 1 origin \"${C0MPUTE_SHA:-HEAD}\" && git checkout -q FETCH_HEAD",
   "corepack enable",
   "pnpm install --frozen-lockfile",
   "pnpm --filter @profullstack/threatcrush build",
@@ -37,7 +43,9 @@ run = [
 
 # pr-checks.yml `libinjection.wasm is reproducible`, with the Zig the workflow pins.
 [ci.jobs.libinjection-wasm]
+checkout = false
 run = [
+  "git init -q . && git remote add origin https://github.com/profullstack/threatcrush.git && git fetch -q --depth 1 origin \"${C0MPUTE_SHA:-HEAD}\" && git checkout -q FETCH_HEAD",
   "curl -fsSL https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz | tar -xJ -C /opt",
   "ln -s /opt/zig-x86_64-linux-0.16.0/zig /usr/local/bin/zig",
   "node apps/cli/scripts/build-libinjection-wasm.mjs --check",
