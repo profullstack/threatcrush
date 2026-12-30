@@ -13,7 +13,8 @@ vi.mock("@/lib/reputation-service", () => ({
 }));
 vi.mock("@/lib/mcp-oauth", () => ({
   ACCESS_PREFIX: "tc_oat_",
-  resourceMetadataUrl: () => "https://threatcrush.com/.well-known/oauth-protected-resource",
+  mcpPathOf: () => "/mcp",
+  resourceMetadataUrl: () => "https://threatcrush.com/.well-known/oauth-protected-resource/mcp",
   resolveAccessToken: vi.fn(async (_admin: unknown, token: string) =>
     token === "tc_oat_good" ? { kind: "user", userId: "u1", email: "u1@example.com" } : null,
   ),
@@ -72,7 +73,7 @@ describe("/mcp", () => {
     for (const name of ["reputation_lookup", "findings_list", "incidents_list"]) {
       const res = await call({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: { indicator: "1.2.3.4" } } });
       expect(res.status).toBe(401);
-      expect(res.headers.get("www-authenticate")).toContain('resource_metadata="https://threatcrush.com/.well-known/oauth-protected-resource"');
+      expect(res.headers.get("www-authenticate")).toContain('resource_metadata="https://threatcrush.com/.well-known/oauth-protected-resource/mcp"');
       const body = await res.json();
       expect(body.id).toBe(3);
       expect(body.error.message).toContain("tc_agent_");
