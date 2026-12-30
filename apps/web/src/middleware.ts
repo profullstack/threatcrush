@@ -72,6 +72,7 @@ const RATE_RULES: RateRule[] = [
   // few platform servers. Every call needs a key; the per-org allowance and
   // billing live in lib/firewall.
   { prefix: "/api/v1/firewall/check", limit: 6000, windowMs: 60_000 },
+  { prefix: "/mcp", limit: 300, windowMs: 60_000 },
   { prefix: "/api/", limit: 300, windowMs: 60_000 },
 ];
 

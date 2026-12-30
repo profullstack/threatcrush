@@ -88,7 +88,7 @@ threatcrush reputation 45.148.10.7 evil.example     # one, or many in one bulk c
 threatcrush reputation watch add mail.example.com --note "our MX"   # Pro: alerts on change
 threatcrush reputation subscribe --plan pro-monthly --currency usdc_pol   # or paypal, btc, sol, doge ...
 
-# MCP (agents): https://threatcrush.com/api/mcp  tools reputation_lookup, reputation_bulk
+# MCP (agents): https://threatcrush.com/mcp  tools reputation_lookup, reputation_bulk
 
 # API (THREATCRUSH_API_KEY is your tc_agent_ key)
 auth="Authorization: Bearer $THREATCRUSH_API_KEY"

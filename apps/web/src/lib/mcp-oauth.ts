@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Principal } from "./access";
 
 /**
- * OAuth 2.1 authorization server for the MCP resource at /api/mcp, per the MCP
+ * OAuth 2.1 authorization server for the MCP resource at /mcp, per the MCP
  * authorization spec: protected-resource metadata (RFC 9728), authorization
  * server metadata (RFC 8414), dynamic client registration (RFC 7591), the
  * authorization code grant with PKCE S256 only, and rotating refresh tokens.
@@ -14,7 +14,7 @@ import type { Principal } from "./access";
  * An access token acts as the user who approved it, the same Principal a
  * session token resolves to. What it reaches depends on its scope:
  *
- *   mcp        /api/mcp (and the firewall API) only. Resolved by those routes,
+ *   mcp        /mcp (and the firewall API) only. Resolved by those routes,
  *              never by access.ts, so no other API accepts it.
  *   extension  the ThreatCrush browser extension's sign-in: read-only (GET)
  *              on the account API, resolved by lib/api-auth.ts. Issued after
@@ -46,12 +46,22 @@ export function siteOrigin(): string {
 /** Where the browser extension's sign-in lands; the only redirect the extension scope is issued to. */
 export const extensionRedirectUri = (origin = siteOrigin()) => `${origin}/oauth/extension/callback`;
 
-export const resourceUrl = (origin = siteOrigin()) => `${origin}/api/mcp`;
-export const resourceMetadataUrl = (origin = siteOrigin()) => `${origin}/.well-known/oauth-protected-resource`;
+export const MCP_PATH = "/mcp";
+/** The address before 2026-12-30. It still answers, as its own resource, for connectors added there. */
+export const LEGACY_MCP_PATH = "/api/mcp";
+type McpPath = typeof MCP_PATH | typeof LEGACY_MCP_PATH;
 
-export function protectedResourceMetadata(origin = siteOrigin()) {
+/** The address a request came in on: a client compares it with `resource`. */
+export const mcpPathOf = (req: Request): McpPath =>
+  new URL(req.url).pathname.startsWith(LEGACY_MCP_PATH) ? LEGACY_MCP_PATH : MCP_PATH;
+
+export const resourceUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) => `${origin}${path}`;
+export const resourceMetadataUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) =>
+  `${origin}/.well-known/oauth-protected-resource${path}`;
+
+export function protectedResourceMetadata(origin = siteOrigin(), path: McpPath = MCP_PATH) {
   return {
-    resource: resourceUrl(origin),
+    resource: resourceUrl(origin, path),
     authorization_servers: [origin],
     bearer_methods_supported: ["header"],
     scopes_supported: [SCOPE],
@@ -304,8 +314,8 @@ export async function checkAuthorize(admin: SupabaseClient, p: AuthorizeParams):
 function resourceMatches(value: string): boolean {
   try {
     const u = new URL(value);
-    const r = new URL(resourceUrl());
-    return u.origin === r.origin && u.pathname.replace(/\/+$/, "") === r.pathname;
+    const path = u.pathname.replace(/\/+$/, "");
+    return u.origin === new URL(resourceUrl()).origin && (path === MCP_PATH || path === LEGACY_MCP_PATH);
   } catch {
     return false;
   }

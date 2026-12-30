@@ -859,7 +859,7 @@ tracked across runs: new, still open, and fixed automatically once a later run o
 the same scope no longer sees them. Triage them in the CLI, on the web
 (threatcrush.com/org/&lt;slug&gt;/findings, installable as a PWA), in the desktop
 app (Findings, sign in with your browser) or over MCP (`findings_list`,
-`findings_get`, `findings_triage` at threatcrush.com/api/mcp):
+`findings_get`, `findings_triage` at threatcrush.com/mcp):
 
 ```bash
 threatcrush findings                       # open + acknowledged

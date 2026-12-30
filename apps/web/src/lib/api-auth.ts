@@ -19,7 +19,7 @@ export type AuthenticatedRequest = {
  *     "Sign in with ThreatCrush"), on GET and HEAD only: that grant is
  *     read-only, so it can never change the account or approve another grant.
  *
- * An `mcp` scope token is not accepted here; it stays on /api/mcp.
+ * An `mcp` scope token is not accepted here; it stays on /mcp.
  */
 export async function getRequestUser(request: NextRequest): Promise<User | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();

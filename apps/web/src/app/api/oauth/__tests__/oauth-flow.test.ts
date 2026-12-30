@@ -90,7 +90,7 @@ async function authorize(clientId: string, challenge: string, redirect = CLAUDE)
       code_challenge: challenge,
       code_challenge_method: "S256",
       state: "xyz",
-      resource: "https://threatcrush.com/api/mcp",
+      resource: "https://threatcrush.com/mcp",
       approve: true,
     }),
   );
@@ -108,7 +108,7 @@ beforeEach(() => {
 describe("discovery", () => {
   it("serves protected-resource and authorization-server metadata", async () => {
     const r = await resourceMeta().json();
-    expect(r).toMatchObject({ resource: "https://threatcrush.com/api/mcp", authorization_servers: ["https://threatcrush.com"], bearer_methods_supported: ["header"] });
+    expect(r).toMatchObject({ resource: "https://threatcrush.com/mcp", authorization_servers: ["https://threatcrush.com"], bearer_methods_supported: ["header"] });
     const a = await asMeta().json();
     expect(a).toMatchObject({
       issuer: "https://threatcrush.com",
@@ -428,5 +428,16 @@ describe("extension device authorization", () => {
       expect((await (await poll(device_code)).json()).error).toBe("expired_token");
     }
     expect(tables.oauth_tokens ?? []).toHaveLength(0);
+  });
+});
+
+describe("the old address, /api/mcp", () => {
+  it("still answers and names itself as the resource", async () => {
+    const { POST } = await import("@/app/api/mcp/route");
+    const { GET } = await import("@/app/.well-known/oauth-protected-resource/api/mcp/route");
+    const res = await POST(new Request("https://threatcrush.com/api/mcp", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "x" } }) }) as never);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("https://threatcrush.com/.well-known/oauth-protected-resource/api/mcp");
+    expect((await GET().json()).resource).toBe("https://threatcrush.com/api/mcp");
   });
 });

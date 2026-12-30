@@ -57,6 +57,8 @@ export const gateway = createGateway({
   coinpay: { apiKey: env("COINPAY_X402_KEY") },
   payTo: env("CRAWL_PAY_TO"),
   contact: "mailto:support@threatcrush.com",
+  // An agent using ThreatCrush over MCP is a customer, not a crawler.
+  openPaths: ["/mcp"],
   onSale: recordCrawlSale,
 });
 
