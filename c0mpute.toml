@@ -25,7 +25,9 @@ run = [
   "pnpm --filter @profullstack/threatcrush build",
   "pnpm --filter threatcrush build",
   "pnpm --filter @profullstack/threatcrush exec tsc --noEmit",
-  "pnpm --filter @profullstack/threatcrush-web test",
+  # As a normal user: the installer tests check what happens without root, and the
+  # container's default user is root.
+  "git config --global --add safe.directory '*' && chown -R node:node . && su node -c 'corepack pnpm --filter @profullstack/threatcrush-web test'",
   "pnpm --filter @profullstack/threatcrush test",
   "pnpm --filter @threatcrush/scan test",
   "pnpm --filter @threatcrush/attack-map test",
