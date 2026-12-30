@@ -60,14 +60,29 @@ export const COIN_LABELS: Record<CheckoutCoin, string> = {
   BNB: "BNB",
 };
 
+/**
+ * Coins offered only while CoinPay reports an active wallet for them on this
+ * business (GET /api/supported-coins?active_only=true). Nano (XNO) is new in
+ * CoinPay's merchant payments (profullstack/coinpayportal#649), so the
+ * threatcrush.com business may hold no Nano wallet yet; until it does, the
+ * picker and the API look exactly as before.
+ */
+export const REPORTED_ONLY_COINS = ["NANO"] as const;
+export type ReportedCoin = (typeof REPORTED_ONLY_COINS)[number];
+
+export const REPORTED_COIN_LABELS: Record<ReportedCoin, string> = {
+  NANO: "Nano (XNO)",
+};
+
 export const HOSTED_METHOD = "COINPAY" as const;
 export const PAYPAL_METHOD = "PAYPAL" as const;
-export type CheckoutMethod = CheckoutCoin | typeof PAYPAL_METHOD | typeof HOSTED_METHOD;
+export type CheckoutMethod = CheckoutCoin | ReportedCoin | typeof PAYPAL_METHOD | typeof HOSTED_METHOD;
 
 /** Legacy lowercase ids the CLI and older clients send (usdc_pol, usdt, btc ...). */
-const LEGACY: Record<string, CheckoutCoin> = {
+const LEGACY: Record<string, CheckoutCoin | ReportedCoin> = {
   usdt: "USDT_ETH",
   usdc: "USDC_ETH",
+  xno: "NANO",
 };
 
 /** A method id from any client, or null when it is not one we take. */
@@ -77,6 +92,7 @@ export function normalizeMethod(raw: unknown): CheckoutMethod | null {
   if (LEGACY[s.toLowerCase()]) return LEGACY[s.toLowerCase()];
   const up = s.toUpperCase();
   if (up === PAYPAL_METHOD || up === HOSTED_METHOD) return up;
+  if ((REPORTED_ONLY_COINS as readonly string[]).includes(up)) return up as ReportedCoin;
   return (CHECKOUT_COINS as readonly string[]).includes(up) ? (up as CheckoutCoin) : null;
 }
 
@@ -188,6 +204,48 @@ export function resetHostedProbe() {
   hostedProbe = null;
 }
 
+// ─── Coins CoinPay must report first ───
+
+let reportedProbe: { at: number; coins: ReportedCoin[] } | null = null;
+
+/**
+ * The REPORTED_ONLY_COINS this business holds an active wallet for, read from
+ * CoinPay's supported-coins list. Any failure reports none, so a coin is never
+ * offered on a guess. Cached ten minutes, like the hosted probe.
+ */
+export async function reportedCoins(
+  cfg: CoinPayConfig | null = coinpayConfig(),
+  fetchImpl: typeof fetch = fetch,
+  now: number = Date.now(),
+): Promise<ReportedCoin[]> {
+  if (!cfg) return [];
+  if (reportedProbe && now - reportedProbe.at < PROBE_TTL_MS) return reportedProbe.coins;
+  let coins: ReportedCoin[] = [];
+  try {
+    const res = await fetchImpl(`${cfg.apiUrl}/supported-coins?active_only=true`, {
+      headers: { Authorization: `Bearer ${cfg.apiKey}`, "User-Agent": COINPAY_UA },
+      cache: "no-store",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { coins?: Array<{ symbol?: string; is_active?: boolean }> };
+      const active = new Set(
+        (body.coins ?? []).filter((c) => c.is_active !== false).map((c) => String(c.symbol ?? "").toUpperCase()),
+      );
+      coins = REPORTED_ONLY_COINS.filter((c) => active.has(c));
+    }
+  } catch {
+    coins = [];
+  }
+  reportedProbe = { at: now, coins };
+  return coins;
+}
+
+/** Tests only. */
+export function resetReportedProbe() {
+  reportedProbe = null;
+}
+
 // ─── Rails ───
 
 async function readJson(res: Response): Promise<Record<string, unknown>> {
@@ -240,7 +298,7 @@ export async function createHostedSession(
 export async function createCoinPayment(
   cfg: CoinPayConfig,
   req: CheckoutRequest,
-  coin: CheckoutCoin,
+  coin: CheckoutCoin | ReportedCoin,
   fetchImpl: typeof fetch = fetch,
 ): Promise<CheckoutStarted> {
   const res = await fetchImpl(`${cfg.apiUrl}/payments/create`, {
@@ -329,7 +387,13 @@ export async function startCheckout(
   if (!cfg) throw new CheckoutError("Payments are not configured on this server.", 503);
   if (method === HOSTED_METHOD) return createHostedSession(cfg, req, fetchImpl);
   if (method === PAYPAL_METHOD) return createPaypalPayment(cfg, req, fetchImpl);
-  return createCoinPayment(cfg, req, method, fetchImpl);
+  if ((REPORTED_ONLY_COINS as readonly string[]).includes(method)) {
+    const coin = method as ReportedCoin;
+    if (!(await reportedCoins(cfg, fetchImpl)).includes(coin)) {
+      throw new CheckoutError(`${REPORTED_COIN_LABELS[coin]} is not available yet. Pick another coin or PayPal.`, 409);
+    }
+  }
+  return createCoinPayment(cfg, req, method as CheckoutCoin | ReportedCoin, fetchImpl);
 }
 
 /** The ids a webhook may name an order by: the payment, and the hosted session it came from. */
@@ -341,8 +405,15 @@ export function webhookOrderIds(payload: unknown): string[] {
 }
 
 /** The ways to pay right now, best first, for a picker. */
-export async function availableMethods(): Promise<{ hosted: boolean; methods: Array<{ id: CheckoutMethod; label: string }> }> {
-  const hosted = await hostedCheckoutAvailable();
+export async function availableMethods(
+  cfg: CoinPayConfig | null = coinpayConfig(),
+  fetchImpl: typeof fetch = fetch,
+  now: number = Date.now(),
+): Promise<{ hosted: boolean; methods: Array<{ id: CheckoutMethod; label: string }> }> {
+  const [hosted, reported] = await Promise.all([
+    hostedCheckoutAvailable(cfg, fetchImpl, now),
+    reportedCoins(cfg, fetchImpl, now),
+  ]);
   return {
     hosted,
     methods: [
@@ -350,6 +421,7 @@ export async function availableMethods(): Promise<{ hosted: boolean; methods: Ar
       { id: CHECKOUT_COINS[0], label: COIN_LABELS[CHECKOUT_COINS[0]] },
       { id: PAYPAL_METHOD, label: "PayPal" },
       ...CHECKOUT_COINS.slice(1).map((c) => ({ id: c as CheckoutMethod, label: COIN_LABELS[c] })),
+      ...reported.map((c) => ({ id: c as CheckoutMethod, label: REPORTED_COIN_LABELS[c] })),
     ],
   };
 }

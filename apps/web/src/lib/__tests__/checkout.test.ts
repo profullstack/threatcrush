@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  availableMethods,
   CHECKOUT_COINS,
   checkoutMetadata,
   hostedCheckoutAvailable,
   normalizeMethod,
+  reportedCoins,
   resetHostedProbe,
+  resetReportedProbe,
   startCheckout,
   webhookOrderIds,
   type CheckoutRequest,
@@ -125,6 +128,77 @@ describe("startCheckout", () => {
 
   it("refuses without credentials", async () => {
     await expect(startCheckout("BTC", req, null)).rejects.toMatchObject({ status: 503 });
+  });
+});
+
+describe("Nano (XNO), offered once CoinPay reports it", () => {
+  beforeEach(() => {
+    resetHostedProbe();
+    resetReportedProbe();
+  });
+
+  const nanoActive = { coins: [{ symbol: "BTC", is_active: true }, { symbol: "NANO", is_active: true }] };
+
+  /** sessions -> 404 (no hosted checkout), supported-coins -> the given answer, create -> a payment. */
+  function route(supported: Response | Error) {
+    return vi.fn((url: string, _init?: RequestInit) => {
+      if (url.endsWith("/checkout/sessions")) return Promise.resolve(res(404, {}));
+      if (url.includes("/supported-coins")) {
+        return supported instanceof Error ? Promise.reject(supported) : Promise.resolve(supported.clone());
+      }
+      return Promise.resolve(res(201, { payment: { id: "pay_n", payment_address: "nano_1abc", crypto_amount: "1882.5" } }));
+    });
+  }
+
+  it("normalizes nano and xno, and stays out of the static coin list", () => {
+    expect(normalizeMethod("nano")).toBe("NANO");
+    expect(normalizeMethod("XNO")).toBe("NANO");
+    expect(CHECKOUT_COINS).not.toContain("NANO");
+  });
+
+  it("is listed, labelled Nano (XNO), when CoinPay reports an active Nano wallet", async () => {
+    const f = route(res(200, nanoActive));
+    const { methods } = await availableMethods(cfg, f as never, 0);
+    expect(methods.at(-1)).toEqual({ id: "NANO", label: "Nano (XNO)" });
+    const [url, init] = f.mock.calls.find(([u]) => String(u).includes("/supported-coins"))!;
+    expect(url).toBe("https://coinpayportal.com/api/supported-coins?active_only=true");
+    expect((init?.headers as Record<string, string>).Authorization).toBe("Bearer cp_live_x");
+  });
+
+  it("is not listed when the wallet is missing, inactive, or CoinPay cannot be asked", async () => {
+    for (const answer of [
+      res(200, { coins: [{ symbol: "BTC", is_active: true }] }),
+      res(200, { coins: [{ symbol: "NANO", is_active: false }] }),
+      res(502, nanoActive),
+      new Error("network down"),
+    ]) {
+      resetReportedProbe();
+      resetHostedProbe();
+      const { methods } = await availableMethods(cfg, route(answer) as never, 0);
+      expect(methods.map((m) => m.id)).not.toContain("NANO");
+    }
+    expect(await reportedCoins(null)).toEqual([]);
+  });
+
+  it("caches the answer for ten minutes", async () => {
+    const f = route(res(200, nanoActive));
+    expect(await reportedCoins(cfg, f as never, 0)).toEqual(["NANO"]);
+    expect(await reportedCoins(cfg, f as never, 60_000)).toEqual(["NANO"]);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a payment on the NANO chain once reported", async () => {
+    const f = route(res(200, nanoActive));
+    const r = await startCheckout("NANO", req, cfg, f as never);
+    expect(r).toMatchObject({ provider: "coinpay", method: "NANO", id: "pay_n", address: "nano_1abc" });
+    const create = f.mock.calls.find(([u]) => String(u).endsWith("/payments/create"))!;
+    expect(JSON.parse(create[1]?.body as string)).toMatchObject({ blockchain: "NANO", business_id: "biz" });
+  });
+
+  it("refuses with 409, without opening a payment, while no Nano wallet is reported", async () => {
+    const f = route(res(200, { coins: [{ symbol: "BTC", is_active: true }] }));
+    await expect(startCheckout("NANO", req, cfg, f as never)).rejects.toMatchObject({ status: 409 });
+    expect(f.mock.calls.some(([u]) => String(u).endsWith("/payments/create"))).toBe(false);
   });
 });
 
