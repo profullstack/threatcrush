@@ -1,0 +1,44 @@
+# CI on c0mpute: `c0mpute ci run` here, or `c0mpute ci watch profullstack/threatcrush`
+# for every new commit and pull request (docs/ci.md in profullstack/c0mpute).
+# GitHub Actions cannot run for this org (billing lock, 2026-12), so these jobs run what
+# .github/workflows/pr-checks.yml ran. Each is reported on the pull request as a commit
+# status named c0mpute/<job>.
+#
+# Not here: the detection coverage gate (it checks out a second repository), gitleaks and
+# npm audit (both informational in security.yml), and the credential scan.
+[ci]
+image = "node:22"
+timeout_secs = 3000
+
+# pr-checks.yml `Lint & Build`: its run steps, in order.
+[ci.jobs.lint-and-build]
+memory_mb = 8192
+run = [
+  "corepack enable",
+  "pnpm install --frozen-lockfile",
+  "pnpm --filter @profullstack/threatcrush build",
+  "pnpm --filter threatcrush build",
+  "pnpm --filter @profullstack/threatcrush exec tsc --noEmit",
+  "pnpm --filter @profullstack/threatcrush-web test",
+  "pnpm --filter @profullstack/threatcrush test",
+  "pnpm --filter @threatcrush/scan test",
+  "pnpm --filter @threatcrush/attack-map test",
+  "pnpm --filter @threatcrush/agentic-sast test && pnpm --filter @threatcrush/agentic-sast typecheck",
+  "pnpm --filter @threatcrush/event-detail test && pnpm --filter @threatcrush/event-detail typecheck",
+  "pnpm --filter @threatcrush/agent-firewall test && pnpm --filter @threatcrush/agent-firewall typecheck && pnpm --filter @threatcrush/agent-firewall build",
+  "pnpm --filter @threatcrush/av test && pnpm --filter @threatcrush/av typecheck",
+  "pnpm --filter './modules/*' test",
+  "pnpm --filter @profullstack/threatcrush-desktop test",
+  "pnpm --filter @profullstack/threatcrush-extension test",
+  "pnpm --filter @profullstack/threatcrush-extension build",
+  "pnpm --filter @profullstack/threatcrush-mobile typecheck",
+  "pnpm --filter @profullstack/threatcrush-mobile test",
+]
+
+# pr-checks.yml `libinjection.wasm is reproducible`, with the Zig the workflow pins.
+[ci.jobs.libinjection-wasm]
+run = [
+  "curl -fsSL https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz | tar -xJ -C /opt",
+  "ln -s /opt/zig-x86_64-linux-0.16.0/zig /usr/local/bin/zig",
+  "node apps/cli/scripts/build-libinjection-wasm.mjs --check",
+]
