@@ -3,8 +3,8 @@ import { CORS_HEADERS, protectedResourceMetadata } from "@/lib/mcp-oauth";
 
 export const dynamic = "force-dynamic";
 
-// RFC 9728 protected-resource metadata for the MCP server at /api/mcp. The
-// [...path] sibling answers the path-suffixed form (/.well-known/oauth-protected-resource/api/mcp).
+// RFC 9728 protected-resource metadata for the MCP server at /mcp. The
+// [...path] sibling answers the path-suffixed form (/.well-known/oauth-protected-resource/mcp).
 export function GET() {
   return NextResponse.json(protectedResourceMetadata(), {
     headers: { ...CORS_HEADERS, "cache-control": "public, max-age=3600" },

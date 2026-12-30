@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import webPackage from "../../../../../package.json";
+import webPackage from "../../../../package.json";
 
 vi.mock("@/lib/reputation-auth", () => ({
   reputationCallerFor: vi.fn(async (principal: unknown) => ({ admin: {}, principal, orgId: null, tier: "free", caller: "u1" })),
@@ -24,18 +24,18 @@ vi.mock("@/lib/av-reputation", () => ({
   ),
 }));
 
-import { POST } from "@/app/api/mcp/route";
+import { POST } from "@/app/mcp/route";
 
 const call = (body: unknown, opts: { token?: string; url?: string } = {}) =>
   POST(
-    new Request(opts.url ?? "http://localhost/api/mcp", {
+    new Request(opts.url ?? "http://localhost/mcp", {
       method: "POST",
       headers: { "content-type": "application/json", ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}) },
       body: JSON.stringify(body),
     }) as unknown as import("next/server").NextRequest,
   );
 
-describe("/api/mcp", () => {
+describe("/mcp", () => {
   it("initializes and lists the tools without a key", async () => {
     const init = await (await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })).json();
     expect(init.result.serverInfo).toMatchObject({ name: "threatcrush", title: "ThreatCrush", version: webPackage.version });
@@ -86,10 +86,10 @@ describe("/api/mcp", () => {
   });
 
   it("?login refuses every request until signed in", async () => {
-    const res = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { url: "http://localhost/api/mcp?login" });
+    const res = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { url: "http://localhost/mcp?login" });
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain("resource_metadata=");
-    const okRes = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { url: "http://localhost/api/mcp?login", token: "tc_oat_good" });
+    const okRes = await call({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, { url: "http://localhost/mcp?login", token: "tc_oat_good" });
     expect(okRes.status).toBe(200);
   });
 
@@ -109,7 +109,7 @@ describe("/api/mcp", () => {
     const unknown = await (await call({ jsonrpc: "2.0", id: 4, method: "nope" })).json();
     expect(unknown.error.code).toBe(-32601);
     const bad = await POST(
-      new Request("http://localhost/api/mcp", { method: "POST", body: "{" }) as unknown as import("next/server").NextRequest,
+      new Request("http://localhost/mcp", { method: "POST", body: "{" }) as unknown as import("next/server").NextRequest,
     );
     expect(bad.status).toBe(400);
   });

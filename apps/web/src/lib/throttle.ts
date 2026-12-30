@@ -28,7 +28,7 @@ import { gateway } from "@/lib/crawl-gateway";
 export const throttle = createThrottle({
   gateway,
   credential: { limit: 600, ceiling: 1200 },
-  rules: [{ path: "/api/", open: true }],
+  rules: [{ path: "/api/", open: true }, { path: "/mcp", open: true }],
 });
 
 /** Resolves to a Response for a caller over the allowance, or undefined. */

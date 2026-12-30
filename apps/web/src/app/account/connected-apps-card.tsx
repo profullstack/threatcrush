@@ -36,7 +36,7 @@ export default function ConnectedAppsCard() {
     <div className="bg-tc-card border border-tc-border rounded-xl p-6">
       <h2 className="text-lg font-semibold text-white mb-2">Connected apps</h2>
       <p className="text-tc-text-dim text-sm mb-4">
-        AI apps you allowed to use ThreatCrush as you, through the MCP server at <code>https://threatcrush.com/api/mcp</code>{" "}
+        AI apps you allowed to use ThreatCrush as you, through the MCP server at <code>https://threatcrush.com/mcp</code>{" "}
         (add it as a connector in ChatGPT or Claude).
       </p>
       {error && <p className="text-sm text-red-400 mb-2">{error}</p>}
